@@ -6,9 +6,9 @@ brain:
   server: mlx_vlm                    # mlx_vlm.server: OpenAI-compatible, text + images
   host: 127.0.0.1
   port: 8080
-  model: mlx-community/gemma-4-26B-A4B-it-qat-4bit
-  bakeoff_alternates:                # M1 brain bake-off
-    - mlx-community/gemma-4-26B-A4B-it-heretic-4bit   # uncensored (Heretic): KL 0.05, 11/100 refusals, vision kept
+  model: mlx-community/gemma-4-26B-A4B-it-heretic-4bit   # uncensored (Heretic): KL 0.05, 11/100 refusals, vision kept
+  fallbacks:                         # download only if the primary disappoints
+    - mlx-community/gemma-4-26B-A4B-it-qat-4bit        # stock Gemma: compare if Heretic feels like a pushover
     - mlx-community/Qwen3.6-35B-A3B-4bit
     - Gryphe/Gemma-4-26B-A4B-StyleTune-V2   # not MLX yet: convert with mlx_vlm.convert
   prefix_cache: true                 # sets APC_ENABLED=1

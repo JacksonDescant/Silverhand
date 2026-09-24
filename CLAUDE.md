@@ -32,7 +32,7 @@ scene labels                                               │
                                                              plus data/companion.db for diary & relationship summary)
                                                            │
                                                            ▼
-                                           Brain LLM (Gemma 4 26B-A4B QAT, mlx_vlm.server, prefix cache, text+vision)
+                                           Brain LLM (Gemma 4 26B-A4B Heretic, mlx_vlm.server, prefix cache, text+vision)
                                                            │  text + inline tags
                                                            ▼
                                            Tag parser → TTS (M3 bake-off winner, streaming, cloned reference voice)
@@ -50,7 +50,7 @@ Transport:
 
 | Layer | Primary | Fallback |
 |---|---|---|
-| Brain + vision | Gemma 4 26B-A4B, QAT 4-bit MLX, served by `mlx_vlm.server` (`APC_ENABLED=1`) | M1 bake-off: Gemma 4 Heretic 4-bit (uncensored), Qwen3.6-35B-A3B 4-bit (thinking off), Gryphe StyleTune-V2; oMLX as alternate server |
+| Brain + vision | Gemma 4 26B-A4B **Heretic** 4-bit (uncensored, vision kept), served by `mlx_vlm.server` (`APC_ENABLED=1`) | Only if Heretic disappoints: stock Gemma 4 QAT 4-bit, Qwen3.6-35B-A3B 4-bit (thinking off), Gryphe StyleTune-V2. oMLX as alternate server. |
 | STT | parakeet-mlx (Parakeet-TDT-0.6B v3, streaming) | FluidAudio Swift sidecar on the Neural Engine; mlx-whisper |
 | VAD / turn-taking | Silero VAD + Pipecat Smart Turn v3.2 (`LocalSmartTurnAnalyzerV3`, CPU) | — |
 | TTS | M3 bake-off: Higgs TTS 3 (4B), Chatterbox-Turbo, Qwen3-TTS 1.7B Base, CSM-1B/Marvis | Pocket TTS (100M, CPU, built into Pipecat) |

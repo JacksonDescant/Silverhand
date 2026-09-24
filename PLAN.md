@@ -28,7 +28,7 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
 ## M1 — Text conversation with the persona
 
 **Tasks**
-1. Download Gemma 4 26B-A4B (QAT 4-bit MLX, e.g. `mlx-community/gemma-4-26B-A4B-it-qat-4bit`). Serve it with **`mlx_vlm.server`** (OpenAI-compatible, with `APC_ENABLED=1` for automatic prefix caching). Do not use `mlx_lm.server`: it is text-only, and M6 needs the same model to take images. Disable "thinking" mode. Measure warm-cache TTFT with a long stable prefix; if the prefix cache misbehaves, try oMLX.
+1. Download Gemma 4 26B-A4B **Heretic** 4-bit (`mlx-community/gemma-4-26B-A4B-it-heretic-4bit`, 15.6 GB). It's the uncensored build and keeps vision. Serve it with **`mlx_vlm.server`** (OpenAI-compatible, with `APC_ENABLED=1` for automatic prefix caching). Do not use `mlx_lm.server`: it is text-only, and M6 needs the same model to take images. Disable "thinking" mode. Measure warm-cache TTFT with a long stable prefix; if the prefix cache misbehaves, try oMLX.
 2. Build `server/brain/prompt.py`, which assembles the system prompt from a **stable prefix** (persona + standing rules) and a **dynamic suffix** (memory, world state, recent turns). Keep the prefix byte-identical across turns so prefix caching works.
 3. Define the **LLM output markup** and document it in `protocol/README.md`:
    - vocal events inline: `[laugh]`, `[sigh]`, `[chuckle]`, `[gasp]`
@@ -38,19 +38,18 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
 4. Build `server/brain/tags.py`, which parses a streaming token stream into clean speech text plus tag events. Unit-test it with partial and garbled tags.
 5. Build a CLI chat (`make chat`) that shows clean text and the parsed tags separately.
 6. Log time to first token and tokens per second for every turn.
-7. **Brain bake-off:** write `scripts/brain_bakeoff.py`. It runs a fixed prompt set, including prompts where the persona *should* disagree, push back, or refuse to flatter, against four models:
-   - Gemma 4 26B-A4B QAT 4-bit;
-   - **Gemma 4 26B-A4B Heretic 4-bit** (`mlx-community/gemma-4-26B-A4B-it-heretic-4bit`). This is an uncensored build: refusals drop from 100/100 to 11/100, with KL divergence 0.05 from the original, and vision is kept. It should cut disclaimers and moralizing, but a model that never refuses can also push back less. Score both.
-   - Qwen3.6-35B-A3B 4-bit, with thinking off;
-   - Gryphe/Gemma-4-26B-A4B-StyleTune-V2, converted to MLX. Only its output layer was retuned, so vision is kept.
-
-   Save each model's answers side by side, labelled anonymously, for blind rating. Log TTFT, tok/s and peak memory. Score each model on:
-   - **Willingness to disagree:** community reports call stock Gemma 4 "too agreeable", so this is a key criterion.
+7. **Persona check:** write `scripts/brain_bakeoff.py`. It runs a fixed prompt set against the current brain, including prompts where the persona *should* disagree, push back, or refuse to flatter. Log TTFT, tok/s and peak memory. Score:
+   - **Willingness to disagree:** abliteration can make a model more compliant overall, and stock Gemma 4 is already called "too agreeable".
    - **Assistant tells:** offering help, lists, therapist voice, disclaimers.
+
+   The script takes any number of models and labels their outputs anonymously for blind rating. Only if Heretic scores poorly or feels like a pushover, download fallbacks and compare:
+   - stock `gemma-4-26B-A4B-it-qat-4bit`;
+   - Qwen3.6-35B-A3B 4-bit, with thinking off;
+   - Gryphe StyleTune-V2, converted to MLX.
 
 **Done when:** a 20-turn chat stays in character (no slipping into assistant habits: offers of help, lists, disclaimers, reflexive agreement), tags parse correctly, and TTFT on a warm cache is under 400 ms.
 
-**User steps:** Chat with it for 20+ minutes and revise `character.md` until the personality lands. Blind-rate the bake-off outputs and pick the brain model. If 4-bit feels flat, try 8-bit Gemma (~27 GB); the budget allows it.
+**User steps:** Chat with it for 20+ minutes and revise `character.md` until the personality lands. Tell Claude if it ever feels like a pushover or too assistant-like; that triggers the fallback comparison. If 4-bit feels flat, try an 8-bit build (~27 GB); the budget allows it.
 
 ---
 
