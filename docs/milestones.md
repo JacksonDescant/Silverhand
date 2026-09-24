@@ -1,0 +1,48 @@
+# Milestone results
+
+Each milestone's closing summary: what was built, the latency and memory numbers, and where it deviated from PLAN.md.
+
+## M0: scaffold (2026-09-24)
+- uv project pinned to Python 3.12. The uv cache and managed Python live in `.uv/`, and model weights in `models/`, so every download stays inside the repo.
+- `make setup / check / test / bench` all work.
+
+## M1: text conversation (2026-09-24)
+- **Serving:** `mlx_vlm.server` with automatic prefix caching.
+- **Fix:** a patch to Gemma 4's chat template (`server/brain/template_patch.py`) makes each prompt extend the previous one exactly. Warm time to first token (TTFT) dropped from ~750 ms to ~200 ms.
+- **Brains:** fast and dense profiles, switched with a toggle. Fast is the primary.
+- **Persona:** behavioral only (no scripted character), plus conversation-tracking rules. `make persona-check` measures assistant tells, pushback and coherence.
+- **Deviation:** Heretic (uncensored) replaced stock Gemma as the primary, at the user's request. The dense model was added as a toggle.
+
+## M2: local voice loop (2026-09-24, awaiting the user's feel test)
+Pipeline: SmallWebRTC (Chrome) → Parakeet STT → Silero VAD + Smart Turn v3.2 → brain processor → Qwen3-TTS voice clone → speaker.
+
+**Built:**
+- `server/voice/`: STT, TTS, brain processor, and the bot.
+- One MLX thread per process. It's required, because MLX streams are thread-local.
+- `make voice`, `make voice-smoke` (a scripted end-to-end test), and `make voice-candidates` / `make voice-pick` to choose the voice.
+
+**Latency** (`make voice-smoke`, from the end of user audio to her first audio chunk; the browser's playout buffer adds a few tens of ms):
+
+| Brain | p50 | p90 | Range | First turn of a session |
+|---|---|---|---|---|
+| fast | 700 ms | 978 ms (n=15) | 0.5–1.1 s | ≤1.1 s |
+| dense | 1.55 s | — (n=5) | 1.3–1.8 s | ~5.4 s |
+
+The fast brain already meets the M3 targets (p50 < 1.2 s, p90 < 1.8 s).
+
+**Stage costs** (fast brain):
+- VAD stop wait: 200 ms (by configuration)
+- Smart Turn: tens of ms
+- Parakeet: ~20 ms per utterance
+- Brain TTFT: 160–350 ms
+- Qwen3-TTS first chunk: ~200–240 ms
+
+**Other checks:**
+- **GPU keep-warm while the user speaks:** a small effect. Brain TTFT improved about 20–50 ms on comparable turns (n=5), and it costs next to nothing, so it stays on.
+- **Memory:** ~21 GB total with the fast brain (see memory-budget.md).
+- **Behavior in voice:** in the scripted run she caught the false premise ("I never said I hated them") and gave concrete picks ("pip… or Gatsby").
+
+**Deviations from the plan:**
+- The brain is a custom Pipecat processor rather than Pipecat's LLM service. That keeps the M1 prompt and cache design.
+- STT is batch per utterance (SegmentedSTTService) rather than streaming. Parakeet is fast enough (~20 ms) that streaming would add complexity for nothing.
+- The emotion reference bank and filler clips move to M3, which needs them.

@@ -64,10 +64,7 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
 2. Support interruptions: if the user speaks while TTS is playing, stop playback and cancel generation.
 3. Build `server/metrics/`, a per-stage timing collector (VAD end, turn decision, STT final, LLM first token, first clause, TTS first chunk, audio out). Write JSON lines to `data/metrics/`, and make `make bench` print p50 and p90 per stage.
 4. Measure resident memory with all models loaded and record it in `docs/memory-budget.md`.
-5. **Reference voice:** write `scripts/design_voice.py`. It uses Qwen3-TTS **VoiceDesign** to create one original voice from a text description (not a clone of a real actor), then renders a reference set to `persona/voice/`:
-   - a neutral ~15 s clip;
-   - ~6 emotional reads (wry, warm, irritated, amused, tired, excited);
-   - laughs, sighs, a breath, and fillers ("mm", "hm", "yeah").
+5. **Reference voice:** write `scripts/design_voice.py`. It uses Qwen3-TTS **VoiceDesign** to create one original voice from a text description (not a clone of a real actor), and renders a neutral reference clip of 10–15 s to `persona/voice/`. The emotional reads (wry, warm, irritated, amused, tired, excited) and the laughs, sighs and fillers are rendered from the same voice in M3, which uses them.
 
    Every TTS engine clones from this set, so the voice survives engine swaps. The user picks the voice description; it is a persona decision.
 6. **Keep the brain warm.** Measured on 2026-09-24:
@@ -79,7 +76,6 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
    - At session start, send a throwaway 1-token request with the stable prefix so its cache checkpoints exist before the first real turn.
    - Measure whether streaming STT during the user's speech keeps the GPU warm on its own. If it doesn't, send a tiny keep-warm request when VAD detects speech start.
 7. Check for GPU contention: run the bench while the LLM and TTS overlap. If STT or TTS first-chunk latency degrades noticeably, record it; the fixes are the FluidAudio Neural Engine sidecar for STT, or Pocket TTS on CPU.
-
 8. **Brain A/B by ear:** the voice loop must work with both brain profiles (`make server BRAIN=fast|dense`). Record p50/p90 voice-to-voice latency for each.
 
 **Done when:** you can hold a natural spoken conversation on the laptop with interruption support, and the p50 voice-to-voice latency is under 1.5 s (fast profile).
@@ -91,6 +87,7 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
 ## M3 — Expressiveness and perceived speed
 
 **Tasks**
+0. **Voice bank.** From the picked voice (`persona/voice/voice.yaml`), render the emotional reads (wry, warm, irritated, amused, tired, excited) and the fillers ("mm", "hm", "yeah", a breath, a short laugh). Check each clip still sounds like her: transcribe it, and compare speaker similarity with the neutral reference. Drop any clip that drifts into a different voice.
 1. **TTS bake-off.** Put every engine behind the M2 TTS interface, cloning from `persona/voice/`. Write `scripts/tts_bakeoff.py`. It renders a fixed set of in-character lines, with `<emotion=…>` and vocal-event tags, through each engine. It saves anonymized files for blind rating and measures **time to first audio while the LLM is generating at the same time**. Candidates:
 
    | Engine | Emotion | Nonverbals | Notes |

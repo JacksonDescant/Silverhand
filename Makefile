@@ -1,4 +1,4 @@
-.PHONY: setup models server chat voice voice-candidates voice-pick bench persona-check test check
+.PHONY: setup models server chat voice voice-smoke voice-candidates voice-pick bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -22,8 +22,11 @@ server:  ## brain LLM server; leave it running in its own terminal. BRAIN=fast|d
 chat:  ## text chat with the persona (needs `make server` running)
 	uv run python -m scripts.chat
 
-voice:  ## local voice loop — M2
-	@echo "not implemented yet (M2)"; exit 1
+voice:  ## voice loop: talk to her in Chrome at http://localhost:7860 (needs `make server` running)
+	uv run python -m server.voice.bot
+
+voice-smoke:  ## scripted voice test: synthesized user speech in, her replies measured and transcribed
+	uv run python -m scripts.voice_smoke
 
 voice-candidates:  ## render early-20s female voice candidates from persona/voice/design.yaml into data/voice-candidates/
 	uv run python -m scripts.design_voice candidates
