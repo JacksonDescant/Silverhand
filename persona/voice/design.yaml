@@ -1,0 +1,32 @@
+# Voice design for the companion (scripts/design_voice.py). The user owns this file, like character.md.
+#
+# The user asked for early twenties and female. Every description is rendered once per seed, so the same
+# description gives a few different voices. The pick becomes persona/voice/reference.wav, and every TTS
+# engine clones from it, so the voice stays the same when engines change. It's an original voice, not a clone
+# of a real person.
+
+language: english
+
+# Spoken in each candidate. It must be long enough (10–15 s) to work as the clone reference.
+sample_text: >-
+  Okay, so here's the thing. I don't really know what I sound like yet, which is a weird thing to say out loud.
+  But I guess this is it. Hi. It's nice to finally talk to you properly.
+
+# Spoken by the *cloned* voice, so you hear what she'll actually sound like in conversation.
+clone_test_text: "Wait, you actually built me a body? Okay. Now I'm curious. Show me."
+
+seeds: [1, 2]
+
+descriptions:
+  warm-husky: >-
+    A young woman in her early twenties with a warm, slightly husky, relaxed voice. Casual American English,
+    natural conversational pacing, a little dry and playful.
+  soft-late-night: >-
+    An early-twenties woman speaking softly and intimately, like talking late at night. Clear, mid-pitched,
+    not breathy or high. Natural American English, unhurried.
+  low-calm: >-
+    A woman around twenty-two with a low, smooth, calm voice and a hint of rasp. Confident, unhurried,
+    casual American accent.
+  bright-expressive: >-
+    A young woman in her early twenties with a bright, expressive voice, quick natural rhythm and a touch of
+    vocal fry. Contemporary American English, not high-pitched.

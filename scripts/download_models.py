@@ -1,7 +1,7 @@
 """Download model weights into models/<repo-name>/ inside the repo, so nothing lands in ~/.cache.
 
 Usage:
-    uv run python -m scripts.download_models            # every brain profile's model and drafter
+    uv run python -m scripts.download_models            # every configured model (brains, STT, TTS)
     uv run python -m scripts.download_models <repo-id>  # any specific repo
 """
 
@@ -18,9 +18,11 @@ from huggingface_hub import snapshot_download  # noqa: E402 — must follow HF_H
 
 
 def default_repos() -> list[str]:
+    cfg = load_config()
     repos = []
-    for profile in load_config()["brain"]["profiles"].values():
+    for profile in cfg["brain"]["profiles"].values():
         repos += [repo for repo in (profile["model"], profile.get("draft_model")) if repo]
+    repos += [cfg["stt"]["model"], cfg["tts"]["model"], cfg["tts"]["voice_design_model"]]
     return repos
 
 

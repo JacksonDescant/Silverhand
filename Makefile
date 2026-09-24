@@ -1,4 +1,4 @@
-.PHONY: setup models server chat voice bench persona-check test check
+.PHONY: setup models server chat voice voice-candidates voice-pick bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -10,7 +10,7 @@ setup:  ## install Python 3.12 + all server dependencies into .venv
 	uv sync
 	@mkdir -p data/metrics models
 
-models:  ## download every brain profile's weights into models/
+models:  ## download every configured model (brains, STT, TTS) into models/
 	uv run python -m scripts.download_models
 
 check:  ## print machine + environment facts
@@ -24,6 +24,12 @@ chat:  ## text chat with the persona (needs `make server` running)
 
 voice:  ## local voice loop — M2
 	@echo "not implemented yet (M2)"; exit 1
+
+voice-candidates:  ## render early-20s female voice candidates from persona/voice/design.yaml into data/voice-candidates/
+	uv run python -m scripts.design_voice candidates
+
+voice-pick:  ## make a candidate the reference voice: make voice-pick NAME=warm-husky-1
+	uv run python -m scripts.design_voice pick $(NAME)
 
 persona-check:  ## scripted prompts that test for assistant habits and willingness to disagree
 	uv run python -m scripts.persona_check
