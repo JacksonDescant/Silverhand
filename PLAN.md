@@ -69,7 +69,15 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
    - laughs, sighs, a breath, and fillers ("mm", "hm", "yeah").
 
    Every TTS engine clones from this set, so the voice survives engine swaps. The user picks the voice description; it is a persona decision.
-6. Check for GPU contention: run the bench while the LLM and TTS overlap. If STT or TTS first-chunk latency degrades noticeably, record it; the fixes are the FluidAudio Neural Engine sidecar for STT, or Pocket TTS on CPU.
+6. **Keep the brain warm.** Measured on 2026-09-24:
+   - Back-to-back turns start in ~130 ms.
+   - After 15–30 s of idle the GPU clocks down and the first token takes ~350–400 ms.
+   - If the cached persona prefix has been evicted, the first turn takes ~1 s.
+
+   Fixes:
+   - At session start, send a throwaway 1-token request with the stable prefix so its cache checkpoints exist before the first real turn.
+   - Measure whether streaming STT during the user's speech keeps the GPU warm on its own. If it doesn't, send a tiny keep-warm request when VAD detects speech start.
+7. Check for GPU contention: run the bench while the LLM and TTS overlap. If STT or TTS first-chunk latency degrades noticeably, record it; the fixes are the FluidAudio Neural Engine sidecar for STT, or Pocket TTS on CPU.
 
 **Done when:** you can hold a natural spoken conversation on the laptop with interruption support, and the p50 voice-to-voice latency is under 1.5 s.
 

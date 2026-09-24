@@ -83,7 +83,7 @@ These were chosen in September 2026 and revised on 2026-09-24; see `docs/decisio
 - Use typed message schemas (pydantic on the server, matching C# classes on the client) for everything on the data channel. The protocol spec lives in `protocol/README.md`; update it whenever messages change.
 - Keep the persona in `persona/character.md` and load it at runtime. Never hardcode personality into code.
 - Prefer small, testable modules. Add a unit test or a scripted smoke test for each milestone.
-- Commit at the end of each completed task with a clear message.
+- Commit at the end of each completed task with a clear message. Never add a Claude `Co-Authored-By` trailer or any other Claude attribution.
 
 ## Things you cannot do — ask the user
 
