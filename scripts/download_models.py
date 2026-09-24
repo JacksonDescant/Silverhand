@@ -8,6 +8,7 @@ Usage:
 import os
 import sys
 
+from server.brain.template_patch import ensure_cache_consistent_template
 from server.config import load_config, models_dir
 
 # Keep Hugging Face's own caches (xet chunks, tokens, locks) inside the repo too.
@@ -26,6 +27,7 @@ def download(repo_id: str) -> None:
     snapshot_download(repo_id, local_dir=target)
     size_gb = sum(f.stat().st_size for f in target.rglob("*") if f.is_file()) / 1e9
     print(f"done: {size_gb:.1f} GB in {target}", flush=True)
+    print(f"chat template: {ensure_cache_consistent_template(target)}", flush=True)
 
 
 if __name__ == "__main__":

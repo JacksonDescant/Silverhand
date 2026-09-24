@@ -60,6 +60,7 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
    - **Starting point:** use `kwindla/macos-local-voice-agents`, which reports under 800 ms voice-to-voice on M-series Macs with Pipecat and MLX. Pipecat has no built-in parakeet-mlx or mlx-audio TTS service, so write thin custom services under `server/services/` behind a common TTS interface, so that M3 can swap engines.
    - **Initial TTS:** Qwen3-TTS 1.7B Base, cloning the reference voice (see task 5). Chatterbox-Turbo is the fallback if its first-chunk latency is too high.
    - **Audio I/O:** use Pipecat SmallWebRTC with the prebuilt browser client in Chrome on localhost, **not** `LocalAudioTransport`. Chrome's echo cancellation stops the laptop speakers from triggering barge-in.
+   - **Mishearing:** when parakeet-mlx's token confidence is low, mark the transcript as unclear in the context block (e.g. `heard (unclear): …`). The persona already reacts to out-of-place turns with "Sorry, what?", and this lets it do the same for real mishearings instead of confidently answering garbage.
 2. Support interruptions: if the user speaks while TTS is playing, stop playback and cancel generation.
 3. Build `server/metrics/`, a per-stage timing collector (VAD end, turn decision, STT final, LLM first token, first clause, TTS first chunk, audio out). Write JSON lines to `data/metrics/`, and make `make bench` print p50 and p90 per stage.
 4. Measure resident memory with all models loaded and record it in `docs/memory-budget.md`.

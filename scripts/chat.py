@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from server.brain.client import BrainClient
-from server.brain.prompt import ChangedContext, Conversation, describe_time, load_stable_prefix, part_of_day
+from server.brain.prompt import NO_MEMORIES, ChangedContext, Conversation, describe_time, load_stable_prefix, part_of_day
 from server.brain.tags import Event, TagParser, Text, describe
 from server.config import load_config, repo_path
 from server.metrics.recorder import record
@@ -43,7 +43,8 @@ def main() -> None:
             continue
 
         now = datetime.now()
-        messages = convo.prepare(user, context({"time": describe_time(now)}, keys={"time": part_of_day(now)}))
+        fields = {"time": describe_time(now), "memories": NO_MEMORIES}
+        messages = convo.prepare(user, context(fields, keys={"time": part_of_day(now)}))
         parser, raw, tags = TagParser(), [], []
 
         def show(events: list[Event]) -> None:

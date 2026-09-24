@@ -14,6 +14,10 @@ brain:
     - mlx-community/gemma-4-26B-A4B-it-qat-4bit        # stock Gemma: compare if Heretic feels like a pushover
     - mlx-community/Qwen3.6-35B-A3B-4bit
     - Gryphe/Gemma-4-26B-A4B-StyleTune-V2   # not MLX yet: convert with mlx_vlm.convert
+  dense_alternative:                 # tested 2026-09-24: better conversational awareness, ~3x slower to first token
+    model: ailexleon/gemma-4-31B-it-qat-uncensored-heretic-mlx-vlm-4Bit
+    draft_model: mlx-community/gemma-4-31B-it-qat-assistant-4bit
+  draft_model: null                  # MTP drafter for speculative decoding (only the dense 31B has one; see docs/decisions.md)
   prefix_cache: true                 # sets APC_ENABLED=1
   prefix_cache_disk_gb: 4            # SSD tier, stored in data/kv-cache (holds conversation content: private)
   prefix_cache_checkpoint_tokens: 256    # restore points inside the system prompt, so a new conversation's first turn isn't cold
