@@ -1,8 +1,8 @@
 """Download model weights into models/<repo-name>/ inside the repo, so nothing lands in ~/.cache.
 
 Usage:
-    uv run python scripts/download_models.py            # the models the current milestone needs
-    uv run python scripts/download_models.py <repo-id>  # any specific repo
+    uv run python -m scripts.download_models            # every brain profile's model and drafter
+    uv run python -m scripts.download_models <repo-id>  # any specific repo
 """
 
 import os
@@ -18,7 +18,10 @@ from huggingface_hub import snapshot_download  # noqa: E402 — must follow HF_H
 
 
 def default_repos() -> list[str]:
-    return [load_config()["brain"]["model"]]
+    repos = []
+    for profile in load_config()["brain"]["profiles"].values():
+        repos += [repo for repo in (profile["model"], profile.get("draft_model")) if repo]
+    return repos
 
 
 def download(repo_id: str) -> None:

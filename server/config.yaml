@@ -9,15 +9,18 @@ brain:
   server: mlx_vlm                   # mlx_vlm.server: OpenAI-compatible, text + images
   host: 127.0.0.1
   port: 8080
-  model: mlx-community/gemma-4-26B-A4B-it-heretic-4bit   # uncensored (Heretic): KL 0.05, 11/100 refusals, vision kept
-  fallbacks:                         # download only if the primary disappoints
+  profile: fast                      # which brain `make server` loads; override per run: `make server BRAIN=dense`
+  profiles:                          # both uncensored Heretic builds with vision kept; comparison in docs/decisions.md
+    fast:                            # MoE, ~4B active: ~200 ms to first token, 72 tok/s, 15.5 GB
+      model: mlx-community/gemma-4-26B-A4B-it-heretic-4bit
+      draft_model: null
+    dense:                           # 31B dense: better conversational awareness; ~690 ms to first token, 18-20 tok/s, ~19 GB
+      model: ailexleon/gemma-4-31B-it-qat-uncensored-heretic-mlx-vlm-4Bit
+      draft_model: mlx-community/gemma-4-31B-it-qat-assistant-4bit   # MTP speculative decoding
+  fallbacks:                         # download only if both profiles disappoint
     - mlx-community/gemma-4-26B-A4B-it-qat-4bit        # stock Gemma: compare if Heretic feels like a pushover
     - mlx-community/Qwen3.6-35B-A3B-4bit
     - Gryphe/Gemma-4-26B-A4B-StyleTune-V2   # not MLX yet: convert with mlx_vlm.convert
-  dense_alternative:                 # tested 2026-09-24: better conversational awareness, ~3x slower to first token
-    model: ailexleon/gemma-4-31B-it-qat-uncensored-heretic-mlx-vlm-4Bit
-    draft_model: mlx-community/gemma-4-31B-it-qat-assistant-4bit
-  draft_model: null                  # MTP drafter for speculative decoding (only the dense 31B has one; see docs/decisions.md)
   prefix_cache: true                 # sets APC_ENABLED=1
   prefix_cache_disk_gb: 4            # SSD tier, stored in data/kv-cache (holds conversation content: private)
   prefix_cache_checkpoint_tokens: 256    # restore points inside the system prompt, so a new conversation's first turn isn't cold

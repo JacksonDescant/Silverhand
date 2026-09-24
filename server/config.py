@@ -21,6 +21,23 @@ def repo_path(relative: str) -> Path:
     return REPO_ROOT / relative
 
 
+def brain_profile(name: str | None = None) -> dict[str, Any]:
+    """The brain profile to run: `name`, else the configured default. Includes its name under "name"."""
+    brain = load_config()["brain"]
+    name = name or brain["profile"]
+    if name not in brain["profiles"]:
+        raise ValueError(f"unknown brain profile {name!r}; choose from {', '.join(brain['profiles'])}")
+    return {"name": name, **brain["profiles"][name]}
+
+
+def profile_name_for(model_path: str) -> str | None:
+    """Which profile a loaded model path belongs to, for display."""
+    for name, profile in load_config()["brain"]["profiles"].items():
+        if Path(model_path).name == Path(profile["model"]).name:
+            return name
+    return None
+
+
 def models_dir() -> Path:
     return repo_path(load_config()["paths"]["models_dir"])
 

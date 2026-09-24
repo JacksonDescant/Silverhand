@@ -80,9 +80,11 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
    - Measure whether streaming STT during the user's speech keeps the GPU warm on its own. If it doesn't, send a tiny keep-warm request when VAD detects speech start.
 7. Check for GPU contention: run the bench while the LLM and TTS overlap. If STT or TTS first-chunk latency degrades noticeably, record it; the fixes are the FluidAudio Neural Engine sidecar for STT, or Pocket TTS on CPU.
 
-**Done when:** you can hold a natural spoken conversation on the laptop with interruption support, and the p50 voice-to-voice latency is under 1.5 s.
+8. **Brain A/B by ear:** the voice loop must work with both brain profiles (`make server BRAIN=fast|dense`). Record p50/p90 voice-to-voice latency for each.
 
-**User steps:** Write the voice description for the persona, listen to candidates, and approve one reference voice. Then talk to it for 15 minutes. Note in `docs/feel-log.md` every moment it felt human and every moment the illusion broke. Use Chrome, or headphones.
+**Done when:** you can hold a natural spoken conversation on the laptop with interruption support, and the p50 voice-to-voice latency is under 1.5 s (fast profile).
+
+**User steps:** Write the voice description for the persona, listen to candidates, and approve one reference voice. Talk to both brain profiles and pick one (the latency difference is easiest to judge in voice). Then talk to it for 15 minutes. Note in `docs/feel-log.md` every moment it felt human and every moment the illusion broke. Use Chrome, or headphones.
 
 ---
 

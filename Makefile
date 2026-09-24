@@ -10,14 +10,14 @@ setup:  ## install Python 3.12 + all server dependencies into .venv
 	uv sync
 	@mkdir -p data/metrics models
 
-models:  ## download the model weights the current milestone needs into models/
+models:  ## download every brain profile's weights into models/
 	uv run python -m scripts.download_models
 
 check:  ## print machine + environment facts
 	uv run python scripts/check_env.py
 
-server:  ## brain LLM server (mlx_vlm.server + prefix cache); leave running in its own terminal
-	uv run python -m scripts.run_brain
+server:  ## brain LLM server; leave it running in its own terminal. BRAIN=fast|dense picks the profile
+	uv run python -m scripts.run_brain $(if $(BRAIN),--profile $(BRAIN))
 
 chat:  ## text chat with the persona (needs `make server` running)
 	uv run python -m scripts.chat

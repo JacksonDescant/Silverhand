@@ -13,6 +13,8 @@ def test_percentiles():
 def test_collect_reads_jsonl(tmp_path):
     lines = [{"turn_id": i, "stages": {"stt_final": 80 + i, "llm_first_token": 200 + i}} for i in range(3)]
     (tmp_path / "run.jsonl").write_text("\n".join(json.dumps(line) for line in lines) + "\n")
-    stages = collect(tmp_path)
-    assert stages["stt_final"] == [80.0, 81.0, 82.0]
-    assert len(stages["llm_first_token"]) == 3
+    (tmp_path / "other.jsonl").write_text(json.dumps({"stages": {"stt_final": 99}}) + "\n")
+    streams = collect(tmp_path)
+    assert streams["run"]["stt_final"] == [80.0, 81.0, 82.0]
+    assert len(streams["run"]["llm_first_token"]) == 3
+    assert streams["other"]["stt_final"] == [99.0]

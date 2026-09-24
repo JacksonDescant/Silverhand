@@ -4,9 +4,9 @@ import pytest
 
 from server.brain.prompt import Conversation
 from server.brain.template_patch import ensure_cache_consistent_template
-from server.config import load_config, local_model_path
+from server.config import brain_profile, local_model_path
 
-MODEL_DIR = local_model_path(load_config()["brain"]["model"])
+MODEL_DIR = local_model_path(brain_profile("fast")["model"])
 needs_model = pytest.mark.skipif(not (MODEL_DIR / "chat_template.jinja").exists(), reason="model not downloaded")
 
 

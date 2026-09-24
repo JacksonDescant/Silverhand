@@ -1,7 +1,10 @@
 """Text chat with the persona (`make chat`).
 
 Clean speech (what TTS would say) streams live. The parsed tags and the turn's timing print underneath.
-Every turn is logged to data/metrics/brain.jsonl for `make bench`.
+Every turn is logged to data/metrics/brain-<profile>.jsonl for `make bench`.
+
+Chat follows whichever brain the server has loaded, checked each turn. To compare brains on the same
+conversation, restart the server with the other profile (`make server BRAIN=dense`) and keep chatting.
 """
 
 import sys
@@ -11,10 +14,14 @@ from pathlib import Path
 from server.brain.client import BrainClient
 from server.brain.prompt import NO_MEMORIES, ChangedContext, Conversation, describe_time, load_stable_prefix, part_of_day
 from server.brain.tags import Event, TagParser, Text, describe
-from server.config import load_config, repo_path
+from server.config import load_config, profile_name_for, repo_path
 from server.metrics.recorder import record
 
 DIM, BOLD, CYAN, RESET = "\033[2m", "\033[1m", "\033[36m", "\033[0m"
+
+
+def brain_label(model: str) -> str:
+    return f"{profile_name_for(model) or 'custom'} brain ({Path(model).name})"
 
 
 def main() -> None:
@@ -24,7 +31,7 @@ def main() -> None:
         sys.exit("The brain server isn't running. Start it with `make server` in another terminal.")
     convo = Conversation(load_stable_prefix(repo_path(load_config()["persona"]["character_file"])))
     context = ChangedContext()
-    print(f"{DIM}{Path(model).name} · /reset starts over · /quit or ctrl-d exits{RESET}")
+    print(f"{DIM}{brain_label(model)} · /reset starts over · /quit or ctrl-d exits{RESET}")
 
     while True:
         try:
@@ -41,6 +48,14 @@ def main() -> None:
             context.reset()
             print(f"{DIM}(conversation reset){RESET}")
             continue
+
+        current = client.loaded_model()
+        if not current:
+            print(f"{DIM}  (brain server isn't up; start it, then say that again){RESET}")
+            continue
+        if current != model:
+            model = current
+            print(f"{DIM}  (switched to the {brain_label(model)}; the first reply rebuilds its cache and is slower){RESET}")
 
         now = datetime.now()
         fields = {"time": describe_time(now), "memories": NO_MEMORIES}
@@ -76,7 +91,7 @@ def main() -> None:
                 f"prompt {s.prompt_tokens} tok ({s.cached_tokens} cached) · reply {s.completion_tokens} tok{RESET}"
             )
             record(
-                "brain",
+                f"brain-{profile_name_for(model) or 'custom'}",
                 {"llm_ttft": s.ttft_ms, "llm_total": s.total_ms},
                 model=Path(model).name,
                 prompt_tokens=s.prompt_tokens,
