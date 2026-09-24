@@ -50,7 +50,7 @@ Transport:
 
 | Layer | Primary | Fallback |
 |---|---|---|
-| Brain + vision | Gemma 4 26B-A4B, QAT 4-bit MLX, served by `mlx_vlm.server` (`APC_ENABLED=1`) | Qwen3.6-35B-A3B 4-bit (thinking off); Gryphe StyleTune-V2 (M1 bake-off); oMLX as alternate server |
+| Brain + vision | Gemma 4 26B-A4B, QAT 4-bit MLX, served by `mlx_vlm.server` (`APC_ENABLED=1`) | M1 bake-off: Gemma 4 Heretic 4-bit (uncensored), Qwen3.6-35B-A3B 4-bit (thinking off), Gryphe StyleTune-V2; oMLX as alternate server |
 | STT | parakeet-mlx (Parakeet-TDT-0.6B v3, streaming) | FluidAudio Swift sidecar on the Neural Engine; mlx-whisper |
 | VAD / turn-taking | Silero VAD + Pipecat Smart Turn v3.2 (`LocalSmartTurnAnalyzerV3`, CPU) | — |
 | TTS | M3 bake-off: Higgs TTS 3 (4B), Chatterbox-Turbo, Qwen3-TTS 1.7B Base, CSM-1B/Marvis | Pocket TTS (100M, CPU, built into Pipecat) |
@@ -88,7 +88,7 @@ These were chosen in September 2026 and revised on 2026-09-24; see `docs/decisio
 ## Things you cannot do — ask the user
 
 - Anything in the Unity Editor GUI (scene setup, importing avatars, building/deploying to the headset), putting on the headset, or judging how natural the conversation *feels*. Write clear step-by-step instructions for the user, then wait for them to report back.
-- Writing the character. The user owns `persona/character.md`. You may suggest structure, not the personality.
+- Writing the character. The user owns `persona/character.md`. At the user's request, Claude drafted the first version on 2026-09-24. It is deliberately behavioral (how to talk and think, no backstory, no roleplay, not an assistant). Change it only when the user asks. From M4, the companion's own self-notes let its identity grow out of the relationship.
 
 ## Privacy
 

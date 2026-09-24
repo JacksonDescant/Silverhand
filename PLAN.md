@@ -38,14 +38,17 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
 4. Build `server/brain/tags.py`, which parses a streaming token stream into clean speech text plus tag events. Unit-test it with partial and garbled tags.
 5. Build a CLI chat (`make chat`) that shows clean text and the parsed tags separately.
 6. Log time to first token and tokens per second for every turn.
-7. **Brain bake-off:** write `scripts/brain_bakeoff.py`. It runs a fixed prompt set, including prompts where the persona *should* disagree, push back, or refuse to flatter, against three models:
+7. **Brain bake-off:** write `scripts/brain_bakeoff.py`. It runs a fixed prompt set, including prompts where the persona *should* disagree, push back, or refuse to flatter, against four models:
    - Gemma 4 26B-A4B QAT 4-bit;
+   - **Gemma 4 26B-A4B Heretic 4-bit** (`mlx-community/gemma-4-26B-A4B-it-heretic-4bit`). This is an uncensored build: refusals drop from 100/100 to 11/100, with KL divergence 0.05 from the original, and vision is kept. It should cut disclaimers and moralizing, but a model that never refuses can also push back less. Score both.
    - Qwen3.6-35B-A3B 4-bit, with thinking off;
    - Gryphe/Gemma-4-26B-A4B-StyleTune-V2, converted to MLX. Only its output layer was retuned, so vision is kept.
 
-   Save each model's answers side by side, labelled anonymously, for blind rating. Log TTFT, tok/s and peak memory. Community reports call stock Gemma 4 "too agreeable", so willingness to disagree is a key criterion.
+   Save each model's answers side by side, labelled anonymously, for blind rating. Log TTFT, tok/s and peak memory. Score each model on:
+   - **Willingness to disagree:** community reports call stock Gemma 4 "too agreeable", so this is a key criterion.
+   - **Assistant tells:** offering help, lists, therapist voice, disclaimers.
 
-**Done when:** a 20-turn chat stays in character, tags parse correctly, and TTFT on a warm cache is under 400 ms.
+**Done when:** a 20-turn chat stays in character (no slipping into assistant habits: offers of help, lists, disclaimers, reflexive agreement), tags parse correctly, and TTFT on a warm cache is under 400 ms.
 
 **User steps:** Chat with it for 20+ minutes and revise `character.md` until the personality lands. Blind-rate the bake-off outputs and pick the brain model. If 4-bit feels flat, try 8-bit Gemma (~27 GB); the budget allows it.
 
@@ -121,8 +124,12 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
 
    Use the brain model only when no conversation is active.
 5. **JSON reliability check:** Mem0's extraction needs valid structured output from the local model. Run 50 synthetic sessions and count failures. If more than a few fail, use JSON-schema/constrained decoding or a stricter extraction prompt.
-6. Build a memory CLI with `list`, `search`, `show`, `export`, `delete <id>`, and `wipe`. It covers both Mem0 and `companion.db`.
-7. Write a test script: tell it a fact in session A, and in session B check that the fact comes up naturally when relevant and not otherwise. Also test a contradiction ("I moved to Denver" after "I live in Austin"): the old fact should be updated, not duplicated.
+6. **Self-notes: an identity that grows out of the relationship.** After each session, the companion rewrites a short first-person note in `companion.db`, at most about 150 words, on who it has turned out to be with this person: opinions it has formed, running jokes, how it talks with them.
+   - The note is appended to the stable prefix, after `character.md`. Update it only between sessions, so the prefix cache stays valid during a conversation.
+   - **Guard against becoming a mirror of the user:** the update prompt must keep opinions that differ from the user's, and flag any drift toward simply agreeing with them.
+   - Keep every version so the user can review it and roll it back from the memory CLI.
+7. Build a memory CLI with `list`, `search`, `show`, `export`, `delete <id>`, and `wipe`. It covers Mem0, `companion.db` and the self-notes history.
+8. Write a test script: tell it a fact in session A, and in session B check that the fact comes up naturally when relevant and not otherwise. Also test a contradiction ("I moved to Denver" after "I live in Austin"): the old fact should be updated, not duplicated.
 
 **Done when:** facts persist across restarts, retrieval stays under 60 ms, the extraction failure rate is under 5%, and the memory CLI works.
 

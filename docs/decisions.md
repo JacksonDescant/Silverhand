@@ -29,6 +29,9 @@ Architecture and model decisions, with the reasoning and sources behind each one
 | 10 | Turn-taking | Smart Turn v3 | Smart Turn v3.2 (`LocalSmartTurnAnalyzerV3`, CPU) | v3.2 is the latest version, and the CoreML analyzer is deprecated. |
 | 11 | M2 audio I/O | Laptop mic/speakers | SmallWebRTC + prebuilt client in Chrome | Chrome's echo cancellation stops self-interruption on laptop speakers. |
 
+| 12 | Persona | The user writes a character | Claude's draft of `persona/character.md` describes **behavior only**: no backstory, no roleplay, not an assistant. From M4, self-notes let the identity grow out of the relationship. | The user doesn't want a scripted roleplay character or an assistant. An empty prompt falls back to assistant behavior, which breaks human-likeness. |
+| 13 | Uncensored brain | — | Add `mlx-community/gemma-4-26B-A4B-it-heretic-4bit` to the M1 bake-off | The user asked for it. Heretic removes refusals with less damage than crude abliteration (KL 0.05; refusals 11/100 vs 100/100) and keeps vision. **Risk:** a model that never refuses may also push back less, so the bake-off scores disagreement separately. Sources: https://huggingface.co/coder3101/gemma-4-26B-A4B-it-heretic, https://huggingface.co/mlx-community/gemma-4-26B-A4B-it-heretic-4bit |
+
 **Estimated memory budget:** ~22–30 GB total, against a 45 GB cap.
 
 | Component | Est. memory |

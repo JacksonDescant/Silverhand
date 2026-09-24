@@ -8,6 +8,7 @@ brain:
   port: 8080
   model: mlx-community/gemma-4-26B-A4B-it-qat-4bit
   bakeoff_alternates:                # M1 brain bake-off
+    - mlx-community/gemma-4-26B-A4B-it-heretic-4bit   # uncensored (Heretic): KL 0.05, 11/100 refusals, vision kept
     - mlx-community/Qwen3.6-35B-A3B-4bit
     - Gryphe/Gemma-4-26B-A4B-StyleTune-V2   # not MLX yet: convert with mlx_vlm.convert
   prefix_cache: true                 # sets APC_ENABLED=1
