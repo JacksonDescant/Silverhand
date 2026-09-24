@@ -1,0 +1,95 @@
+# CLAUDE.md — Embodied AR Companion ("Project Silverhand")
+
+Read this first. The step-by-step build plan lives in `PLAN.md`; work through it milestone by milestone.
+
+## What we're building
+
+A virtual AI person in the spirit of Johnny Silverhand (Cyberpunk 2077) or Joi (Blade Runner 2049). It appears in the user's physical space through AR glasses (Meta Quest 3S passthrough for now), with a full animated body. It moves in and out of peripheral vision, interacts believably with the room (sits, leans, looks at things — never physically moves real objects), sees what the user sees, can answer questions about the user's view and computer screen, and learns the user over time.
+
+**The success metric is human-likeness, not usefulness.** When trading off, prefer: natural conversational timing > personality consistency > memory > embodiment behavior > visual fidelity.
+
+## Hard constraints
+
+- **All AI runs locally** on the user's M5 MacBook Pro (64 GB unified memory). No cloud inference.
+- **Apple Silicon only.** Use MLX (`mlx-lm`, `mlx-vlm`, `mlx-audio`), CoreML, llama.cpp/Metal, or Swift/MLX. **Do not introduce CUDA-only dependencies** (e.g. NVIDIA Audio2Face SDK, Kyutai Unmute, CUDA-only gesture models). If a component is CUDA-only, stop and flag it.
+- **Memory budget:** the full server stack must stay under ~45 GB resident, leaving room for macOS and the Unity editor. Report memory usage whenever you add a model.
+- The **Mac is the brain server**; the headset/glasses are a thin client (camera, mic, pose, gaze, rendering). Keep all AI logic headset-independent so the client can later be swapped for AR glasses (XREAL Aura / Android XR or similar).
+- **No Docker.** Every server component runs natively on macOS (Docker Desktop idles at 2.5–4 GB and adds a VM layer).
+- **Strictly personal, non-commercial project.** Models with non-commercial licenses (e.g. Higgs TTS 3) are acceptable. Paid tools are not; prefer free options.
+- **Spread load across compute units.** The LLM and TTS own the GPU; prefer CPU or Neural Engine (CoreML) for everything else (turn detection, detection, and STT if contention appears).
+
+## Architecture
+
+```
+Quest 3S / glasses (Unity client)                    MacBook Pro (Python server)
+─────────────────────────────────                    ───────────────────────────
+mic audio        ──── WebRTC audio ────────────────▶ VAD (Silero) → Smart Turn v3.2 → STT (parakeet-mlx, streaming)
+passthrough frames ── video / keyframes (1–5 fps) ─▶ Detector (YOLOE CoreML, Neural Engine) / brain vision on demand
+head pose, gaze, ─── data channel (JSON) ─────────▶ World state
+scene labels                                               │
+                                                           ▼
+                                           Memory retrieval (Mem0 local + Qdrant embedded + MLX embeddings,
+                                                             plus data/companion.db for diary & relationship summary)
+                                                           │
+                                                           ▼
+                                           Brain LLM (Gemma 4 26B-A4B QAT, mlx_vlm.server, prefix cache, text+vision)
+                                                           │  text + inline tags
+                                                           ▼
+                                           Tag parser → TTS (M3 bake-off winner, streaming, cloned reference voice)
+avatar playback  ◀─── WebRTC audio ────────────────        │
+lip-sync (uLipSync → later server-side face curves)        │
+avatar intents   ◀─── data channel (JSON) ─────────  Intent emitter (walk_to, sit, look_at, gesture…)
+```
+
+Orchestration: **Pipecat** (Python).
+Transport:
+- **Browser dev client (M2–M4):** Pipecat **SmallWebRTC** with Pipecat's prebuilt client in Chrome, which provides echo cancellation.
+- **Headset:** decided by the **M4.5 transport spike**. LiveKit Unity SDK plus Pipecat `LiveKitTransport` and a local `livekit-server` comes first; Pipecat's WebSocket transport is the fallback. Pipecat has no Unity SDK, and `com.unity.webrtc` is deprecated.
+
+## Model choices (verify before installing)
+
+| Layer | Primary | Fallback |
+|---|---|---|
+| Brain + vision | Gemma 4 26B-A4B, QAT 4-bit MLX, served by `mlx_vlm.server` (`APC_ENABLED=1`) | Qwen3.6-35B-A3B 4-bit (thinking off); Gryphe StyleTune-V2 (M1 bake-off); oMLX as alternate server |
+| STT | parakeet-mlx (Parakeet-TDT-0.6B v3, streaming) | FluidAudio Swift sidecar on the Neural Engine; mlx-whisper |
+| VAD / turn-taking | Silero VAD + Pipecat Smart Turn v3.2 (`LocalSmartTurnAnalyzerV3`, CPU) | — |
+| TTS | M3 bake-off: Higgs TTS 3 (4B), Chatterbox-Turbo, Qwen3-TTS 1.7B Base, CSM-1B/Marvis | Pocket TTS (100M, CPU, built into Pipecat) |
+| Reference voice | One original voice designed with Qwen3-TTS VoiceDesign; every engine clones from its reference set | — |
+| Object detection | YOLOE → CoreML + ByteTrack | — |
+| Memory | Mem0 (local mode) + Qdrant embedded + Qwen3-Embedding-0.6B (MLX); `data/companion.db` for episodes/diary/relationship summary | DIY SQLite (FTS5 + sqlite-vec) |
+| Headset transport | LiveKit Unity SDK 2.x + Pipecat `LiveKitTransport` + local `livekit-server` (pending M4.5 spike) | Pipecat WebSocket transport |
+| Avatar (free only) | MetaPerson Creator (first avatar free) | MetaHuman (low LOD, stretch goal); Microsoft Rocketbox (MIT) |
+| Lip-sync (client) | uLipSync on incoming TTS audio | Server-generated, timestamped ARKit/viseme curves over the data channel |
+| Full-duplex | Watch-list only (see below) | — |
+
+These were chosen in September 2026 and revised on 2026-09-24; see `docs/decisions.md` for the reasoning and sources. The ecosystem moves fast. **Before installing any model or package, check its current name, repo, and Apple Silicon support.** If something has been superseded or broken, tell the user rather than silently substituting.
+
+### Superseded / avoid (as of 2026-09-24)
+
+- **`mlx_lm.server`** is text-only. Use `mlx_vlm.server` so that one model handles both text and vision.
+- **Graphiti** is fragile with local models: multi-call extraction, dropped dates and episodes, about 34 s per ingest. It also needs a Docker graph DB.
+- **Ready Player Me** shut down on 2026-01-31.
+- **Meta Avatars SDK** has reached end-of-feature (v40 is the final release).
+- **Meta Audio To Expression** reads only the headset microphone and can't lip-sync TTS audio.
+- **`com.unity.webrtc`** is deprecated, breaks on Unity 6.4+, and the Android XR glasses need Unity 6.5+.
+- **Qwen3-TTS instruct-based emotion.** The Base (cloning) model ignores `instruct`, so a cloned voice can't also take emotion instructions. Use an emotion reference-clip bank, or an engine that supports both.
+- **PersonaPlex-7B (MLX).** 8-bit runs slower than real time on an M2 Max, which has more memory bandwidth than an M5 Pro; 4-bit is garbled; only preset voices. Re-evaluate when a full-duplex MLX model runs below 0.7× real time and supports a custom voice.
+
+## Conventions
+
+- Python 3.12, managed with `uv`. Server code in `server/`, Unity project in `client-unity/`, shared protocol schemas in `protocol/`.
+- Config in `server/config.yaml` (model IDs, ports, thresholds). No hardcoded model paths.
+- Every pipeline stage logs timing. Latency is a first-class metric: keep `server/metrics/` and a `make bench` target working at all times.
+- Use typed message schemas (pydantic on the server, matching C# classes on the client) for everything on the data channel. The protocol spec lives in `protocol/README.md`; update it whenever messages change.
+- Keep the persona in `persona/character.md` and load it at runtime. Never hardcode personality into code.
+- Prefer small, testable modules. Add a unit test or a scripted smoke test for each milestone.
+- Commit at the end of each completed task with a clear message.
+
+## Things you cannot do — ask the user
+
+- Anything in the Unity Editor GUI (scene setup, importing avatars, building/deploying to the headset), putting on the headset, or judging how natural the conversation *feels*. Write clear step-by-step instructions for the user, then wait for them to report back.
+- Writing the character. The user owns `persona/character.md`. You may suggest structure, not the personality.
+
+## Privacy
+
+The memory store holds intimate personal data. Keep it local, in a single directory (`data/`), git-ignored. Always keep a working CLI for the user to inspect, export, and delete memories.

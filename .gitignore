@@ -1,0 +1,22 @@
+# Private: memories, metrics, recordings — never commit
+data/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Model weights / caches that may land in the repo
+*.safetensors
+*.gguf
+*.mlpackage/
+
+# Unity
+client-unity/**/[Ll]ibrary/
+client-unity/**/[Tt]emp/
+client-unity/**/[Bb]uild/
+client-unity/**/[Ll]ogs/
+client-unity/**/[Uu]ser[Ss]ettings/
+
+.DS_Store

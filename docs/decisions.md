@@ -1,0 +1,85 @@
+# Decisions log
+
+Architecture and model decisions, with the reasoning and sources behind each one. Add a row whenever a choice in `CLAUDE.md` or `PLAN.md` changes.
+
+## 2026-09-24 — Options review before M0
+
+**Machine:** Apple M5 Pro (20-core GPU), 64 GB, ~307 GB/s memory bandwidth, macOS 27.0.
+
+**User decisions:**
+- No prior Unity or 3D experience; will learn Unity for the best result.
+- The avatar should be a realistic human first, with a holographic look as a secondary mode.
+- The first milestone to aim for is "talking feels real".
+- Memory uses Mem0.
+- Strictly personal project, so non-commercial model licenses are OK.
+- Free avatar tools only.
+- Spike LiveKit first for the headset transport.
+
+| # | Area | Was | Now | Why |
+|---|---|---|---|---|
+| 1 | LLM serving | `mlx_lm.server` | `mlx_vlm.server` with automatic prefix caching (APC). oMLX is the fallback. | `mlx_lm.server` is text-only, so M6 would have needed a second ~15 GB vision model. mlx-vlm 0.7.2 does OpenAI-style chat with images, continuous batching, and prefix caching. |
+| 2 | Brain model | Gemma 4 26B-A4B, 4-bit | Same model, QAT 4-bit build. M1 bake-off against Qwen3.6-35B-A3B and Gryphe StyleTune-V2. | On an M5 Pro 20-core: 71.5 tok/s, 761 ms cold TTFT at 1K context, 14.3 GB. Qwen3.6 manages 74 tok/s, 520 ms, 20.5 GB. Users say Gemma 4 is "too agreeable". StyleTune-V2 keeps vision and reports 52% fewer clichés. |
+| 3 | Memory | Graphiti + Neo4j/FalkorDB in Docker | Mem0 in local mode, Qdrant embedded, Qwen3-Embedding-0.6B on MLX, and `data/companion.db` for the diary and relationship summary. No Docker. | Graphiti with local LLMs: extraction takes many LLM calls, open bugs drop dates and episodes, and one test took ~34 s per ingest on an M5. Docker Desktop idles at 2.5–4 GB. |
+| 4 | Headset transport | Pipecat SmallWebRTC | M4.5 spike: LiveKit Unity SDK 2.x + Pipecat `LiveKitTransport` + local `livekit-server`. WebSocket is the fallback. SmallWebRTC stays for the browser dev client. | Pipecat has no Unity SDK. `com.unity.webrtc` is deprecated and breaks on Unity 6.4+, and Android XR glasses need Unity 6.5+. LiveKit's Unity SDK 2.0 is production-ready (July 2026) and has shipped on Quest. |
+| 5 | Spike timing | Start of M5 | New M4.5, running alongside M2–M4 | It's the riskiest integration, and the user is new to Unity. |
+| 6 | Avatar | Unspecified; Ready Player Me implied | MetaPerson Creator, then MetaHuman (low LOD), then Rocketbox. Holographic material as a toggle. | Ready Player Me shut down 2026-01-31, and the Meta Avatars SDK is end-of-feature. Free tools only, per the user. |
+| 7 | Lip-sync | uLipSync / Meta Audio To Expression | uLipSync first; later, face curves generated on the server | Audio To Expression only reads the headset mic, so it can't lip-sync TTS. |
+| 8 | TTS | Qwen3-TTS 1.7B with emotion via `instruct` | M3 bake-off: Higgs TTS 3, Chatterbox-Turbo, Qwen3-TTS Base, CSM/Marvis, with Pocket TTS as the fallback. One reference voice designed with VoiceDesign. | Qwen3-TTS can't clone a voice and take `instruct` at the same time, because Base ignores `instruct`. Higgs TTS 3 does cloning, emotion, and nonverbals, and its non-commercial license is acceptable here. |
+| 9 | Full duplex (M8) | PersonaPlex-7B MLX | Watch-list. The value moves to "duplex-lite" in M3 (backchannels, fillers, speculative prefill). | At 8-bit it runs slower than real time on an M2 Max, and the M5 Pro has less bandwidth. 4-bit is garbled. It only has preset voices. |
+| 10 | Turn-taking | Smart Turn v3 | Smart Turn v3.2 (`LocalSmartTurnAnalyzerV3`, CPU) | v3.2 is the latest version, and the CoreML analyzer is deprecated. |
+| 11 | M2 audio I/O | Laptop mic/speakers | SmallWebRTC + prebuilt client in Chrome | Chrome's echo cancellation stops self-interruption on laptop speakers. |
+
+**Estimated memory budget:** ~22–30 GB total, against a 45 GB cap.
+
+| Component | Est. memory |
+|---|---|
+| Brain | ~15–18 GB |
+| STT | ~1–2 GB |
+| TTS | ~4–8 GB |
+| Embeddings | ~1 GB |
+| YOLOE | <0.5 GB |
+
+**Estimated voice-to-voice latency:** ~0.9–1.1 s.
+
+| Stage | Est. time |
+|---|---|
+| VAD | 200 ms |
+| Smart Turn | ~20 ms |
+| STT | ~80 ms |
+| Warm TTFT | ~200 ms |
+| First clause | ~150 ms |
+| First TTS chunk | ~250 ms |
+
+These are estimates. M2 and M3 measure the real numbers.
+
+### Sources
+- Gemma 4 26B-A4B model card: https://huggingface.co/google/gemma-4-26B-A4B-it
+- M5 Pro benchmarks (oMLX): https://omlx.ai/benchmarks/performance/rs90o04m (Gemma 4) and https://omlx.ai/benchmarks/appocraz (Qwen3.6)
+- Gemma 4 roleplay discussion: https://huggingface.co/google/gemma-4-26B-A4B-it/discussions/15
+- StyleTune-V2: https://huggingface.co/Gryphe/Gemma-4-26B-A4B-StyleTune-V2
+- mlx-vlm (APC, continuous batching): https://github.com/Blaizzy/mlx-vlm/blob/main/README.md
+- oMLX: https://github.com/jundot/omlx
+- llama.cpp mmproj disables cache reuse: https://github.com/ggml-org/llama.cpp/issues/21468
+- MLX on M5 neural accelerators: https://machinelearning.apple.com/research/exploring-llms-mlx-m5
+- Graphiti local-model issues: https://github.com/getzep/graphiti/issues/1909 and https://renezander.com/guides/graphiti-without-neo4j/
+- Docker Desktop vs OrbStack memory: https://sliplane.io/blog/orbstack-vs-docker
+- Mem0 local companion guide: https://docs.mem0.ai/cookbooks/companions/local-companion-ollama
+- Qwen3-Embedding MLX: https://github.com/jakedahn/qwen3-embeddings-mlx
+- Pipecat client SDKs: https://docs.pipecat.ai/client/introduction
+- `com.unity.webrtc` breakage on Unity 6.4: https://github.com/Unity-Technologies/com.unity.webrtc/issues/1123
+- LiveKit Unity SDK 2.0: https://livekit.com/blog/unity-sdk-production-launch and https://github.com/livekit/client-sdk-unity
+- Meta Passthrough Camera API: https://developers.meta.com/horizon/documentation/unity/unity-pca-overview
+- Meta Audio To Expression: https://developers.meta.com/horizon/documentation/unity/move-face-tracking
+- Avatar platforms in 2026: https://avatarsdk.com/blog/2026/08/31/avatar-platforms-2026-whos-alive-whos-gone/
+- MetaPerson Creator: https://avatarsdk.com/metaperson-creator/ and https://github.com/avatarsdk/metaperson-oculus-unity-sample
+- Unity Android XR glasses support: https://unity.com/blog/unity-android-xr-wired-glasses-support
+- Qwen3-TTS: https://github.com/QwenLM/Qwen3-TTS and clone-vs-instruct discussion https://github.com/QwenLM/Qwen3-TTS/discussions/231
+- mlx-audio Qwen3-TTS: https://github.com/Blaizzy/mlx-audio/blob/main/mlx_audio/tts/models/qwen3_tts/README.md
+- Chatterbox tags in MLX: https://github.com/resemble-ai/chatterbox/issues/557
+- Higgs TTS 3: https://huggingface.co/bosonai/higgs-audio-v3-tts-4b
+- Pocket TTS: https://github.com/kyutai-labs/pocket-tts
+- parakeet-mlx: https://github.com/senstella/parakeet-mlx
+- FluidAudio: https://github.com/FluidInference/FluidAudio
+- Smart Turn v3.2: https://www.daily.co/blog/smart-turn-v3-2-handling-noisy-environments-and-short-responses/
+- Local macOS voice agents: https://github.com/kwindla/macos-local-voice-agents
+- PersonaPlex MLX: https://github.com/soniqo/speech-swift/blob/main/docs/models/personaplex.md
