@@ -2,8 +2,11 @@
 # Rationale for each choice: docs/decisions.md. Repo IDs verified on Hugging Face 2026-09-24;
 # re-check before first download (the ecosystem moves fast).
 
+paths:
+  models_dir: models                 # all weights + HF caches live here (git-ignored)
+
 brain:
-  server: mlx_vlm                    # mlx_vlm.server: OpenAI-compatible, text + images
+  server: mlx_vlm                   # mlx_vlm.server: OpenAI-compatible, text + images
   host: 127.0.0.1
   port: 8080
   model: mlx-community/gemma-4-26B-A4B-it-heretic-4bit   # uncensored (Heretic): KL 0.05, 11/100 refusals, vision kept
@@ -12,8 +15,12 @@ brain:
     - mlx-community/Qwen3.6-35B-A3B-4bit
     - Gryphe/Gemma-4-26B-A4B-StyleTune-V2   # not MLX yet: convert with mlx_vlm.convert
   prefix_cache: true                 # sets APC_ENABLED=1
+  prefix_cache_disk_gb: 4            # SSD tier, stored in data/kv-cache (holds conversation content: private)
+  prefix_cache_checkpoint_tokens: 256    # restore points inside the system prompt, so a new conversation's first turn isn't cold
   thinking: false
-  temperature: 0.8
+  temperature: 1.0                  # sampling = the model's own generation_config defaults
+  top_p: 0.95
+  top_k: 64
   max_reply_tokens: 200
 
 stt:

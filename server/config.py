@@ -19,3 +19,12 @@ def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
 def repo_path(relative: str) -> Path:
     """Resolve a config path (e.g. 'data/mem0') against the repo root."""
     return REPO_ROOT / relative
+
+
+def models_dir() -> Path:
+    return repo_path(load_config()["paths"]["models_dir"])
+
+
+def local_model_path(repo_id: str) -> Path:
+    """Where scripts/download_models.py puts a Hugging Face repo."""
+    return models_dir() / repo_id.split("/")[-1]

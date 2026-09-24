@@ -38,7 +38,7 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
 4. Build `server/brain/tags.py`, which parses a streaming token stream into clean speech text plus tag events. Unit-test it with partial and garbled tags.
 5. Build a CLI chat (`make chat`) that shows clean text and the parsed tags separately.
 6. Log time to first token and tokens per second for every turn.
-7. **Persona check:** write `scripts/brain_bakeoff.py`. It runs a fixed prompt set against the current brain, including prompts where the persona *should* disagree, push back, or refuse to flatter. Log TTFT, tok/s and peak memory. Score:
+7. **Persona check:** write `scripts/persona_check.py` (`make persona-check`). It runs a fixed prompt set against the current brain, including prompts where the persona *should* disagree, push back, or refuse to flatter. Log TTFT, tok/s and peak memory. Score:
    - **Willingness to disagree:** abliteration can make a model more compliant overall, and stock Gemma 4 is already called "too agreeable".
    - **Assistant tells:** offering help, lists, therapist voice, disclaimers.
 

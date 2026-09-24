@@ -1,6 +1,10 @@
 # Private: memories, metrics, recordings — never commit
 data/
 
+# Downloaded model weights, Hugging Face caches, uv cache + managed Python
+models/
+.uv/
+
 # Python
 .venv/
 __pycache__/
