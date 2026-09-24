@@ -1,0 +1,58 @@
+# Silverhand server config — every model ID, port, and threshold lives here.
+# Rationale for each choice: docs/decisions.md. Repo IDs verified on Hugging Face 2026-09-24;
+# re-check before first download (the ecosystem moves fast).
+
+brain:
+  server: mlx_vlm                    # mlx_vlm.server: OpenAI-compatible, text + images
+  host: 127.0.0.1
+  port: 8080
+  model: mlx-community/gemma-4-26B-A4B-it-qat-4bit
+  bakeoff_alternates:                # M1 brain bake-off
+    - mlx-community/Qwen3.6-35B-A3B-4bit
+    - Gryphe/Gemma-4-26B-A4B-StyleTune-V2   # not MLX yet: convert with mlx_vlm.convert
+  prefix_cache: true                 # sets APC_ENABLED=1
+  thinking: false
+  temperature: 0.8
+  max_reply_tokens: 200
+
+stt:
+  engine: parakeet-mlx
+  model: mlx-community/parakeet-tdt-0.6b-v3
+
+turn:
+  vad:
+    engine: silero
+    confidence: 0.7
+    start_secs: 0.2
+    stop_secs: 0.2
+  smart_turn:
+    analyzer: local_v3               # Pipecat LocalSmartTurnAnalyzerV3 (Smart Turn v3.2, CPU ONNX)
+    max_silence_secs: 3.0            # force end of turn after this much silence
+
+tts:
+  engine: qwen3-tts                  # M2 starting engine; M3 bake-off picks the winner
+  model: mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16
+  voice_design_model: mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16
+  reference_voice_dir: persona/voice
+  sample_rate: 24000
+  bakeoff_candidates: [higgs-tts-3, chatterbox-turbo, qwen3-tts, csm-1b, pocket-tts]
+
+memory:
+  backend: mem0                      # local mode, no Docker
+  embedder_model: mlx-community/Qwen3-Embedding-0.6B-8bit
+  data_dir: data/mem0
+  companion_db: data/companion.db
+  top_k: 6
+  hot_path_budget_ms: 60
+
+transport:
+  dev: smallwebrtc                   # browser client in Chrome (echo cancellation)
+  host: 127.0.0.1
+  port: 7860
+  headset: undecided                 # set by the M4.5 spike (livekit | websocket)
+
+persona:
+  character_file: persona/character.md
+
+metrics:
+  dir: data/metrics
