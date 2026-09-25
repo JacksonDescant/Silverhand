@@ -1,7 +1,12 @@
-"""Qwen3-TTS (mlx-audio), cloning the reference voice, as a streaming Pipecat TTS service.
+"""Streaming TTS in her cloned voice, as a Pipecat service, with swappable engines (`tts.engine` in config.yaml).
 
-Measured on an M5 Pro with nothing else running: ~150 ms to the first audio chunk, ~2.5x faster than
-real time. Emotion via the reference-clip bank comes in M3; for now every line uses the neutral reference.
+Engines, both measured on an M5 Pro:
+- **higgs-tts-3** (default): picked by the user in a blind listen for sounding like speech, not reading. It
+  performs her markup: emotion, laughs, sighs, pauses. Streamed by server/voice/higgs.py: ~0.8x real time,
+  first audio ~0.6–0.8 s into a line.
+- **qwen3-tts**: fast (~150 ms first audio, ~0.4x real time) but neutral; markup is stripped.
+
+Every engine clones persona/voice/reference.wav. All MLX work runs on the shared MLX thread.
 """
 
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
@@ -17,63 +22,108 @@ from pipecat.transcriptions.language import Language
 
 from server.voice import mlx_thread
 from server.voice.aggregation import FirstSentenceThenRestAggregator
+from server.voice.markup import leading_higgs_emotion, strip_markup, to_higgs
 
 
-def _next_pcm16(stream: Iterator) -> bytes | None:
-    """Advance the generator on the MLX thread and convert the chunk to 16-bit PCM there, where it's evaluated."""
-    try:
-        result = next(stream)
-    except StopIteration:
-        return None
-    audio = np.clip(np.array(result.audio, dtype=np.float32), -1.0, 1.0)
-    return (audio * 32767).astype(np.int16).tobytes()
+@lru_cache(maxsize=2)
+def load_engine_model(engine: str, model_dir: Path):
+    """Loaded once per process (on the MLX thread) and shared by every session."""
+    if engine == "higgs-tts-3":
+        from server.voice.higgs import load_higgs
 
-
-@lru_cache(maxsize=1)
-def load_tts(model_dir: Path):
-    """Loaded once per process and shared by every session."""
+        return mlx_thread.run_sync(load_higgs, model_dir)
     from mlx_audio.tts.utils import load_model
 
     return mlx_thread.run_sync(load_model, model_dir)
 
 
-@lru_cache(maxsize=4)
-def load_reference(reference_wav: Path, sample_rate: int):
-    from mlx_audio.utils import load_audio
+class QwenEngine:
+    renders_markup = False
 
-    return mlx_thread.run_sync(load_audio, str(reference_wav), sample_rate)
+    def __init__(self, model, reference_wav: Path, reference_text: str, streaming_interval: float = 0.32, **_):
+        from mlx_audio.utils import load_audio
+
+        self._model = model
+        self.sample_rate = model.sample_rate
+        self._ref_audio = mlx_thread.run_sync(load_audio, str(reference_wav), model.sample_rate)
+        self._ref_text = reference_text
+        self._interval = streaming_interval
+
+    def prepare(self, text: str, context_id: str) -> str:
+        return strip_markup(text)
+
+    def stream(self, text: str) -> Iterator[np.ndarray]:
+        for result in self._model.generate(text=text, ref_audio=self._ref_audio, ref_text=self._ref_text,
+                                           stream=True, streaming_interval=self._interval):
+            yield np.array(result.audio, dtype=np.float32)
+
+
+class HiggsEngine:
+    renders_markup = True
+
+    def __init__(self, model, reference_wav: Path, reference_text: str, temperature: float = 1.0,
+                 lookahead_frames: int = 8, **_):
+        self._model = model
+        self.sample_rate = model.sample_rate
+        self._ref_codes = mlx_thread.run_sync(model.encode_reference_audio, str(reference_wav))  # encode once
+        self._ref_text = reference_text
+        self._temperature = temperature
+        self._lookahead = lookahead_frames
+        self._emotion: dict[str, str] = {}  # context_id -> the reply's current emotion token
+
+    def prepare(self, text: str, context_id: str) -> str:
+        """Translate her markup. A reply is voiced in two chunks (aggregation.py), and Higgs wants delivery tokens
+        at the start of each one, so the reply's emotion is carried into chunks that don't open with their own."""
+        higgs = to_higgs(text)
+        if emotion := leading_higgs_emotion(higgs):
+            self._emotion = {context_id: emotion}
+        elif carried := self._emotion.get(context_id):
+            higgs = carried + higgs
+        return higgs
+
+    def stream(self, text: str) -> Iterator[np.ndarray]:
+        from server.voice.higgs import stream_speech
+
+        yield from stream_speech(self._model, text, ref_codes=self._ref_codes, ref_text=self._ref_text,
+                                 temperature=self._temperature, lookahead=self._lookahead)
+
+
+ENGINES = {"higgs-tts-3": HiggsEngine, "qwen3-tts": QwenEngine}
+
+
+def make_engine(name: str, settings: dict, reference_wav: Path, reference_text: str):
+    from server.config import local_model_path
+
+    options = {k: v for k, v in settings.items() if k != "model"}  # "model" is the repo id, loaded here
+    return ENGINES[name](load_engine_model(name, local_model_path(settings["model"])), reference_wav, reference_text, **options)
+
+
+def _next_pcm16(stream: Iterator[np.ndarray]) -> bytes | None:
+    """Advance the engine's generator on the MLX thread and convert to 16-bit PCM there."""
+    try:
+        audio = next(stream)
+    except StopIteration:
+        return None
+    return (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
 
 
 class CloneTTSService(TTSService):
-    def __init__(
-        self,
-        *,
-        model_dir: Path,
-        reference_wav: Path,
-        reference_text: str,
-        streaming_interval: float,
-        first_sentence_then_rest: bool = True,
-        **kwargs,
-    ):
-        settings = TTSSettings(model=model_dir.name, voice=reference_wav.stem, language=Language.EN)
+    def __init__(self, *, engine_name: str, engine, first_sentence_then_rest: bool = True, **kwargs):
+        settings = TTSSettings(model=engine_name, voice="reference", language=Language.EN)
         super().__init__(push_start_frame=True, push_stop_frames=True, sample_rate=24000, settings=settings, **kwargs)
         if first_sentence_then_rest:  # see aggregation.py: fewer intonation resets than one TTS call per sentence
             self._text_aggregator = FirstSentenceThenRestAggregator()
-        self._model = load_tts(model_dir)
-        self._ref_audio = load_reference(reference_wav, self._model.sample_rate)
-        self._ref_text = reference_text
-        self._interval = streaming_interval
+        self._engine = engine
+
+    @property
+    def renders_markup(self) -> bool:
+        return self._engine.renders_markup
 
     def can_generate_metrics(self) -> bool:
         return True
 
-    def _start_stream(self, text: str) -> Iterator:
-        return self._model.generate(
-            text=text, ref_audio=self._ref_audio, ref_text=self._ref_text, stream=True, streaming_interval=self._interval
-        )
-
     async def _pcm_chunks(self, text: str) -> AsyncIterator[bytes]:
-        stream = await mlx_thread.run(self._start_stream, text)
+        stream = await mlx_thread.run(self._engine.stream, text)
         try:
             while (chunk := await mlx_thread.run(_next_pcm16, stream)) is not None:
                 yield chunk
@@ -81,10 +131,14 @@ class CloneTTSService(TTSService):
             await mlx_thread.run(stream.close)  # interrupted mid-sentence: release the generator on its own thread
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
+        spoken = self._engine.prepare(text, context_id)
+        if not spoken.strip():
+            return
+        logger.debug(f"speaking: {spoken}")
         try:
             await self.start_tts_usage_metrics(text)
             async for frame in self._stream_audio_frames_from_iterator(
-                self._pcm_chunks(text), in_sample_rate=self._model.sample_rate, context_id=context_id
+                self._pcm_chunks(spoken), in_sample_rate=self._engine.sample_rate, context_id=context_id
             ):
                 await self.stop_ttfb_metrics()
                 yield frame

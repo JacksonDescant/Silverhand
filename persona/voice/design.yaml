@@ -14,8 +14,11 @@ sample_text: >-
   Hey, you're home. I was starting to wonder where you'd gone. Come sit with me for a minute,
   and tell me about your day. I want to hear all of it, even the boring parts.
 
-# Spoken by the *cloned* voice, so you hear what she'll actually sound like in conversation.
-clone_test_text: "You did all of this for me? I don't really know what to say. Thank you."
+# Spoken by the current TTS engine cloning each candidate (`make voice-audition`), so you hear how she'll
+# actually sound in conversation. Written in the brain's own markup (protocol/README.md).
+audition_lines:
+  - "<emotion=warm> You did all of this for me? I don't really know what to say... Thank you."
+  - "<emotion=amused> Okay, no, that's actually really funny. [laugh] I'm not laughing at you, I promise."
 
 seeds: [1, 2]
 

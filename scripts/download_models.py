@@ -22,7 +22,7 @@ def default_repos() -> list[str]:
     repos = []
     for profile in cfg["brain"]["profiles"].values():
         repos += [repo for repo in (profile["model"], profile.get("draft_model")) if repo]
-    repos += [cfg["stt"]["model"], cfg["tts"]["model"], cfg["tts"]["voice_design_model"]]
+    repos += [cfg["stt"]["model"], cfg["tts"]["voice_design_model"]] + [e["model"] for e in cfg["tts"]["engines"].values()]
     return repos
 
 

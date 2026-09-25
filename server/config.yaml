@@ -46,14 +46,19 @@ turn:
     max_silence_secs: 1.5            # if Smart Turn thinks they're mid-thought, still answer after this much silence (was 3.0: felt like dead air)
 
 tts:
-  engine: qwen3-tts                  # M2 starting engine; M3 bake-off picks the winner
-  model: mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16
+  engine: higgs-tts-3                # higgs-tts-3 | qwen3-tts (the user picked Higgs in a blind listen, 2026-09-24)
+  engines:
+    higgs-tts-3:                     # speaks rather than reads; performs emotion/laughs/sighs/pauses; ~0.8x real time
+      model: bosonai/higgs-tts-3-4b  # research/non-commercial license: fine for this personal project
+      temperature: 1.0
+      lookahead_frames: 8            # streaming decode context; 8 = identical to one-shot decode (60 dB SNR), +200 ms
+    qwen3-tts:                       # fast (~150 ms first audio) but neutral delivery; markup is stripped
+      model: mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16
+      streaming_interval: 0.32
   voice_design_model: mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16
   reference_voice_dir: persona/voice
   sample_rate: 24000
-  streaming_interval: 0.32           # seconds of audio per streamed chunk (~150 ms to first audio, measured)
   first_sentence_then_rest: true     # 2 TTS calls per reply instead of 1 per sentence: less choppy intonation
-  bakeoff_candidates: [higgs-tts-3, chatterbox-turbo, qwen3-tts, csm-1b, pocket-tts]
 
 memory:
   backend: mem0                      # local mode, no Docker

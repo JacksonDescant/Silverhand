@@ -31,6 +31,8 @@ import yaml
 from server.brain.tags import Emotion, TagParser, Text, Vocal, parse_all
 from server.config import load_config, local_model_path, repo_path
 from server.voice.bot import reference_voice
+from server.voice.higgs import load_higgs
+from server.voice.markup import to_higgs
 
 OUT_RATE = 24000
 GAP_S = 0.7
@@ -59,18 +61,6 @@ def translate(line: str, vocal: dict[str, str], emotion: dict[str, str]) -> str:
     return re.sub(r"\s{2,}", " ", "".join(out)).strip()
 
 
-# Higgs TTS 3 controls, from models/higgs-tts-3-4b/README.md: delivery tokens (emotion) go first and effects go
-# inline, each paired with its written sound. "..." becomes its explicit pause token (~400–700 ms).
-def higgs_markup(line: str) -> str:
-    text = translate(
-        line,
-        vocal={"laugh": "<|sfx:laughter|>Haha,", "chuckle": "<|sfx:laughter|>Hehe,", "sigh": "<|sfx:sigh|>Ahh."},
-        emotion={"amused": "<|emotion:amusement|>", "excited": "<|emotion:enthusiasm|>", "sad": "<|emotion:sadness|>",
-                 "warm": "<|emotion:affection|>", "curious": "<|emotion:contemplation|>", "irritated": "<|emotion:bitterness|>"},
-    )
-    return text.replace("...", " <|prosody:pause|> ")
-
-
 # Fish Audio S2 tags (from its README).
 def fish_markup(line: str) -> str:
     return translate(
@@ -85,49 +75,6 @@ def chatterbox_markup(line: str) -> str:
     return translate(line, vocal={v: f"[{v}]" for v in ("laugh", "chuckle", "sigh", "gasp")}, emotion={})
 
 
-def load_higgs_codec_without_torch() -> None:
-    """mlx-audio 0.5.5 reads Higgs's bf16 codec tensors through PyTorch, because safetensors' numpy path can't
-    hold bf16. mx.load reads bf16 safetensors natively, so this answers the loader's PyTorch fallback with MLX
-    arrays and avoids adding torch as a dependency. Bake-off only; if Higgs wins, convert the codec weights once instead."""
-    import safetensors
-
-    real_safe_open = safetensors.safe_open
-
-    class Tensor:  # the torch methods the loader calls: .float().cpu().numpy()
-        def __init__(self, array):
-            self._array = array
-
-        def float(self):
-            return self
-
-        def cpu(self):
-            return self
-
-        def numpy(self):
-            return np.array(self._array.astype(mx.float32))
-
-    class MLXFile:
-        def __init__(self, path):
-            self._arrays = mx.load(str(path))
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def keys(self):
-            return self._arrays.keys()
-
-        def get_tensor(self, key):
-            return Tensor(self._arrays[key])
-
-    def safe_open(path, framework="pt", **kwargs):
-        return MLXFile(path) if framework == "pt" else real_safe_open(path, framework=framework, **kwargs)
-
-    safetensors.safe_open = safe_open
-
-
 @dataclass
 class Engine:
     repo: str
@@ -135,13 +82,11 @@ class Engine:
     stream: bool = True
     ref_as_array: bool = False
     extra: dict | None = None
-    load: dict | None = None  # extra load_model() arguments
 
 
 ENGINES = {
-    "qwen3-tts": Engine(load_config()["tts"]["model"], extra={"streaming_interval": 0.32}),
-    # mlx-audio 0.5.5 matches local folders by name and ignores its own model-type alias for the renamed repo
-    "higgs-tts-3": Engine("bosonai/higgs-tts-3-4b", higgs_markup, load={"model_type": "higgs_audio_v3"}),
+    "qwen3-tts": Engine(load_config()["tts"]["engines"]["qwen3-tts"]["model"], extra={"streaming_interval": 0.32}),
+    "higgs-tts-3": Engine(load_config()["tts"]["engines"]["higgs-tts-3"]["model"], to_higgs),
     "fish-s2-pro": Engine("mlx-community/fish-audio-s2-pro-8bit", fish_markup, stream=False, ref_as_array=True),
     "csm-1b": Engine("mlx-community/csm-1b-8bit", extra={"streaming_interval": 0.32}),
     "chatterbox-turbo": Engine("mlx-community/chatterbox-turbo-fp16", chatterbox_markup, extra={"streaming_interval": 0.32}),
@@ -152,9 +97,7 @@ def render(name: str, engine: Engine, lines: list[str], ref_wav: Path, ref_text:
     from mlx_audio.tts.utils import load_model
     from mlx_audio.utils import load_audio
 
-    if name == "higgs-tts-3":
-        load_higgs_codec_without_torch()
-    model = load_model(local_model_path(engine.repo), **(engine.load or {}))
+    model = load_higgs(local_model_path(engine.repo)) if name == "higgs-tts-3" else load_model(local_model_path(engine.repo))
     ref = load_audio(str(ref_wav), model.sample_rate) if engine.ref_as_array else str(ref_wav)
     pieces, firsts, gen_s, audio_s, sent = [], [], 0.0, 0.0, []
     for line in lines:

@@ -1,96 +1,109 @@
-"""Design the companion's voice (`make voice-candidates`, then `make voice-pick NAME=…`).
+"""Design and choose the companion's voice.
 
-candidates: renders every description × seed in persona/voice/design.yaml with Qwen3-TTS VoiceDesign.
-            Each candidate is saved as <name>.wav: the designed voice reading the sample, a short pause,
-            then the Base model *cloning* it for a new line (the clone is how she'll sound in the voice loop).
-            Output goes to data/voice-candidates/.
-pick NAME:  makes that candidate's designed sample the reference voice: persona/voice/reference.wav plus
-            its transcript and the settings that produced it.
+    make voice-candidates           # design every description × seed in persona/voice/design.yaml, then audition them
+    make voice-audition             # re-voice the existing candidates through the current TTS engine
+    make voice-pick                 # list the candidates
+    make voice-pick NAME=soft-warm-1
 
-    uv run python -m scripts.design_voice candidates
-    uv run python -m scripts.design_voice pick warm-husky-1
+- candidates: Qwen3-TTS VoiceDesign creates each voice from its description, saved as <name>.design.wav.
+- audition: each candidate's file <name>.wav holds the designed sample, a pause, then the *current engine*
+  (tts.engine, e.g. Higgs) cloning that voice for the audition lines. That's how she'll actually sound.
+- pick NAME: makes that candidate the reference voice: persona/voice/reference.wav plus its transcript
+  and the settings that produced it. Restart `make voice` to hear it.
+
+Everything lives in data/voice-candidates/.
 """
 
 import gc
 import shutil
 import sys
 import time
-from pathlib import Path
 
 import mlx.core as mx
 import numpy as np
 import soundfile as sf
+import soxr
 import yaml
 
 from server.config import load_config, local_model_path, repo_path
+from server.voice import mlx_thread
 
 VOICE_DIR = repo_path("persona/voice")
 CANDIDATE_DIR = repo_path("data/voice-candidates")
 PAUSE_S = 0.8
+OUT_RATE = 24000
 
 
-def load_tts(repo_id: str):
-    from mlx_audio.tts.utils import load_model
-
-    path = local_model_path(repo_id)
-    if not (path / "config.json").exists():
-        sys.exit(f"{path} not found; run `make models` first")
-    return load_model(path)
+def design_file() -> dict:
+    return yaml.safe_load((VOICE_DIR / "design.yaml").read_text())
 
 
-def render(results) -> np.ndarray:
-    return np.concatenate([np.array(r.audio, dtype=np.float32) for r in results])
-
-
-def free(model) -> None:
-    del model
-    gc.collect()
-    mx.clear_cache()
+def candidate_names() -> list[str]:
+    return sorted(p.name.removesuffix(".design.wav") for p in CANDIDATE_DIR.glob("*.design.wav"))
 
 
 def candidates() -> None:
-    design = yaml.safe_load((VOICE_DIR / "design.yaml").read_text())
-    tts = load_config()["tts"]
-    CANDIDATE_DIR.mkdir(parents=True, exist_ok=True)
+    from mlx_audio.tts.utils import load_model
 
-    designer = load_tts(tts["voice_design_model"])
-    rate = designer.sample_rate
-    names = []
+    design, tts = design_file(), load_config()["tts"]
+    CANDIDATE_DIR.mkdir(parents=True, exist_ok=True)
+    designer = mlx_thread.run_sync(load_model, local_model_path(tts["voice_design_model"]))
     for label, description in design["descriptions"].items():
         for seed in design["seeds"]:
-            name = f"{label}-{seed}"
-            mx.random.seed(seed)
-            start = time.perf_counter()
-            audio = render(
-                designer.generate_voice_design(
-                    text=design["sample_text"], instruct=description, language=design["language"]
-                )
-            )
-            sf.write(CANDIDATE_DIR / f"{name}.design.wav", audio, rate, subtype="PCM_16")
-            print(f"designed {name}: {len(audio) / rate:.1f} s audio in {time.perf_counter() - start:.1f} s", flush=True)
-            names.append(name)
-    free(designer)
+            name, start = f"{label}-{seed}", time.perf_counter()
 
-    cloner = load_tts(tts["model"])
-    for name in names:
+            def generate():
+                mx.random.seed(seed)
+                results = designer.generate_voice_design(text=design["sample_text"], instruct=description,
+                                                         language=design["language"])
+                return np.concatenate([np.array(r.audio, dtype=np.float32) for r in results])
+
+            audio = mlx_thread.run_sync(generate)
+            sf.write(CANDIDATE_DIR / f"{name}.design.wav", audio, designer.sample_rate, subtype="PCM_16")
+            print(f"designed {name}: {len(audio) / designer.sample_rate:.1f} s audio in {time.perf_counter() - start:.1f} s", flush=True)
+    del designer
+    gc.collect()
+    mlx_thread.run_sync(mx.clear_cache)
+    audition()
+
+
+def audition() -> None:
+    from server.voice.tts import make_engine
+
+    design, tts = design_file(), load_config()["tts"]
+    engine_name = tts["engine"]
+    print(f"auditioning through {engine_name}…", flush=True)
+    for name in candidate_names():
         design_wav = CANDIDATE_DIR / f"{name}.design.wav"
-        clone = render(cloner.generate(text=design["clone_test_text"], ref_audio=str(design_wav), ref_text=design["sample_text"]))
-        designed, _ = sf.read(design_wav, dtype="float32")
-        combined = np.concatenate([designed, np.zeros(int(PAUSE_S * rate), dtype=np.float32), clone])
-        sf.write(CANDIDATE_DIR / f"{name}.wav", combined, rate, subtype="PCM_16")
-        print(f"cloned {name}", flush=True)
-    free(cloner)
-    print(f"\nlisten: {CANDIDATE_DIR}  (each file: designed sample, pause, then the cloned voice)")
+        engine = make_engine(engine_name, tts["engines"][engine_name], design_wav, design["sample_text"].strip())
+        parts, rate = [], engine.sample_rate
+        for line in design["audition_lines"]:
+            spoken = engine.prepare(line, context_id=name)
+            audio = mlx_thread.run_sync(lambda: np.concatenate(list(engine.stream(spoken))))
+            parts += [np.zeros(int(PAUSE_S * OUT_RATE), np.float32), soxr.resample(audio, rate, OUT_RATE)]
+        designed, design_rate = sf.read(design_wav, dtype="float32")
+        combined = np.concatenate([soxr.resample(designed, design_rate, OUT_RATE), *parts])
+        sf.write(CANDIDATE_DIR / f"{name}.wav", combined, OUT_RATE, subtype="PCM_16")
+        print(f"auditioned {name}", flush=True)
+    print(f"\nlisten: {CANDIDATE_DIR}/<name>.wav  (designed sample, then {engine_name} speaking in that voice)")
     print("then:   make voice-pick NAME=<name>")
 
 
-def pick(name: str) -> None:
-    design = yaml.safe_load((VOICE_DIR / "design.yaml").read_text())
+def pick(name: str | None) -> None:
+    names = candidate_names()
+    if not name:
+        current = yaml.safe_load((VOICE_DIR / "voice.yaml").read_text())["candidate"] if (VOICE_DIR / "voice.yaml").exists() else None
+        print("candidates:" if names else "no candidates yet: run `make voice-candidates`")
+        for n in names:
+            print(f"  {n}{'   <- current' if n == current else ''}")
+        if names:
+            print("\npick one:  make voice-pick NAME=<name>")
+        return
+    design = design_file()
     label, _, seed = name.rpartition("-")
-    source = CANDIDATE_DIR / f"{name}.design.wav"
-    if label not in design["descriptions"] or not source.exists():
-        sys.exit(f"no candidate {name!r}; run `make voice-candidates` and use a name from {CANDIDATE_DIR}")
-    shutil.copy(source, VOICE_DIR / "reference.wav")
+    if name not in names or label not in design["descriptions"]:
+        sys.exit(f"no candidate {name!r}; choose from: {', '.join(names)}")
+    shutil.copy(CANDIDATE_DIR / f"{name}.design.wav", VOICE_DIR / "reference.wav")
     (VOICE_DIR / "reference.txt").write_text(design["sample_text"].strip() + "\n")
     chosen = {
         "candidate": name,
@@ -103,13 +116,16 @@ def pick(name: str) -> None:
         "# The chosen reference voice. Written by `make voice-pick`; every TTS engine clones reference.wav.\n"
         + yaml.safe_dump(chosen, sort_keys=False, width=110)
     )
-    print(f"reference voice: {name} -> {VOICE_DIR / 'reference.wav'}")
+    print(f"reference voice: {name} -> {VOICE_DIR / 'reference.wav'}  (restart `make voice` to hear it)")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1] == "candidates":
+    command, arg = (sys.argv[1] if len(sys.argv) > 1 else ""), (sys.argv[2] if len(sys.argv) > 2 else None)
+    if command == "candidates":
         candidates()
-    elif len(sys.argv) == 3 and sys.argv[1] == "pick":
-        pick(sys.argv[2])
+    elif command == "audition":
+        audition()
+    elif command == "pick":
+        pick(arg)
     else:
         sys.exit(__doc__)

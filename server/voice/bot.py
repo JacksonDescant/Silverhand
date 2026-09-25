@@ -41,7 +41,7 @@ from server.brain.prompt import load_stable_prefix
 from server.config import load_config, local_model_path, repo_path
 from server.voice.brain import BrainProcessor, GreetFrame
 from server.voice.stt import ParakeetSTTService, load_parakeet
-from server.voice.tts import CloneTTSService, load_tts
+from server.voice.tts import CloneTTSService, load_engine_model, make_engine
 
 
 def reference_voice() -> tuple[Path, str]:
@@ -77,17 +77,17 @@ class VoiceStages:
 def build_stages(ref_wav: Path, ref_text: str) -> VoiceStages:
     cfg = load_config()
     stt = ParakeetSTTService(model_dir=local_model_path(cfg["stt"]["model"]), unclear_below=cfg["stt"]["unclear_below"])
+    engine_name = cfg["tts"]["engine"]
     tts = CloneTTSService(
-        model_dir=local_model_path(cfg["tts"]["model"]),
-        reference_wav=ref_wav,
-        reference_text=ref_text,
-        streaming_interval=cfg["tts"]["streaming_interval"],
+        engine_name=engine_name,
+        engine=make_engine(engine_name, cfg["tts"]["engines"][engine_name], ref_wav, ref_text),
         first_sentence_then_rest=cfg["tts"]["first_sentence_then_rest"],
     )
     brain = BrainProcessor(
         client=BrainClient(),
         stable_prefix=load_stable_prefix(repo_path(cfg["persona"]["character_file"])),
         keep_gpu_warm=cfg["voice"]["keep_gpu_warm"],
+        inline_markup=tts.renders_markup,
     )
     vad, turn = cfg["turn"]["vad"], cfg["turn"]["smart_turn"]
     user_agg, assistant_agg = LLMContextAggregatorPair(
@@ -144,7 +144,8 @@ def main() -> None:
     reference_voice()  # fail fast, before loading anything
     logger.info("loading speech models…")
     load_parakeet(local_model_path(cfg["stt"]["model"]))
-    load_tts(local_model_path(cfg["tts"]["model"]))
+    engine = cfg["tts"]["engine"]
+    load_engine_model(engine, local_model_path(cfg["tts"]["engines"][engine]["model"]))
     if "-t" not in sys.argv and "--transport" not in sys.argv:
         sys.argv += ["-t", "webrtc"]
     if "--port" not in sys.argv:
