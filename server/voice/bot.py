@@ -7,8 +7,8 @@ Pipeline:
     mic → Parakeet STT → user turn (Silero VAD + Smart Turn v3.2) → brain → Qwen3-TTS (cloned voice) → speaker
 
 Chrome's echo cancellation keeps her voice from the laptop speakers out of the mic, so interruptions work
-without headphones. Each turn's latency breakdown is written to data/metrics/voice-<brain profile>.jsonl
-(`make bench`).
+without headphones. She greets you when you connect. Each turn (what she heard, what she said, timings) is
+logged to data/sessions/<start time>.jsonl, and its timings to data/metrics/voice-<brain profile>.jsonl (`make bench`).
 
 Until a reference voice is picked (`make voice-pick`), you can try a candidate with
 SILVERHAND_TRY_VOICE=<candidate name> make voice.
@@ -24,7 +24,6 @@ from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.audio.vad.vad_analyzer import VADParams
-from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
@@ -39,9 +38,8 @@ from pipecat.workers.runner import WorkerRunner
 
 from server.brain.client import BrainClient
 from server.brain.prompt import load_stable_prefix
-from server.config import load_config, local_model_path, profile_name_for, repo_path
-from server.metrics.recorder import record
-from server.voice.brain import BrainProcessor
+from server.config import load_config, local_model_path, repo_path
+from server.voice.brain import BrainProcessor, GreetFrame
 from server.voice.stt import ParakeetSTTService, load_parakeet
 from server.voice.tts import CloneTTSService, load_tts
 
@@ -84,6 +82,7 @@ def build_stages(ref_wav: Path, ref_text: str) -> VoiceStages:
         reference_wav=ref_wav,
         reference_text=ref_text,
         streaming_interval=cfg["tts"]["streaming_interval"],
+        first_sentence_then_rest=cfg["tts"]["first_sentence_then_rest"],
     )
     brain = BrainProcessor(
         client=BrainClient(),
@@ -120,32 +119,21 @@ async def bot(runner_args: RunnerArguments):
         webrtc_connection=runner_args.webrtc_connection,
         params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
     )
-    brain = stages.brain
-
-    latency = UserBotLatencyObserver()
     worker = PipelineWorker(
         stages.pipeline(transport.input(), transport.output()),
         params=PipelineParams(enable_metrics=True, report_only_initial_ttfb=False),
-        observers=[latency],
     )
 
     @transport.event_handler("on_client_connected")
     async def on_connected(transport, client):
-        await brain.warm_up()
+        if await stages.brain.warm_up() and load_config()["voice"]["greet_on_connect"]:
+            await worker.queue_frame(GreetFrame())
 
     @transport.event_handler("on_client_disconnected")
     async def on_disconnected(transport, client):
         await worker.cancel()
 
-    @latency.event_handler("on_latency_breakdown")
-    async def on_latency_breakdown(observer, breakdown):
-        for line in breakdown.turn_contribution_lines():
-            logger.info(line)
-        timings = {c.key: c.duration_secs * 1000 for c in breakdown.contributions}
-        timings["voice_to_voice"] = breakdown.total_secs * 1000
-        stats, brain.turn_stats = brain.turn_stats, {}
-        record(f"voice-{profile_name_for(stats.get('brain', '')) or 'custom'}", timings, **stats)
-
+    logger.info(f"session log: {stages.brain.session.path}")
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
     await runner.run()

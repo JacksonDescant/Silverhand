@@ -9,11 +9,15 @@ def brain() -> BrainProcessor:
     return BrainProcessor(client=BrainClient(), stable_prefix="prefix", keep_gpu_warm=False)
 
 
-def reply(processor: BrainProcessor, user: str, raw: str) -> None:
+def reply(processor: BrainProcessor, user: str, raw: str, audible: bool = True) -> None:
     """Simulate a generated reply without a server: what _respond leaves behind."""
     processor._commit_pending()
+    if processor._carry:
+        user = f"{processor._carry[0]} {user}"
+        processor._carry = None
+    processor._pending_user = (user, {})
     processor._convo.prepare(user)
-    processor._pending, processor._reply = True, [raw]
+    processor._pending, processor._reply, processor._reply_audible = True, [raw], audible
 
 
 def test_last_user_text_reads_the_newest_user_message():
@@ -58,3 +62,16 @@ def test_next_turn_commits_the_previous_reply_first():
     reply(b, "one", "First.")
     reply(b, "two", "Second.")
     assert [m["content"] for m in b._convo.history] == ["one", "First."]
+
+
+def test_cut_off_before_speaking_merges_the_users_two_halves():
+    b = brain()
+    reply(b, "i'm thinking about getting a cat.", "<emotion=warm> Oh, nice.", audible=False)
+    b._interrupted = True  # they kept talking before any of her audio played
+    b.assistant_turn_stopped("", interrupted=False)
+    reply(b, "but my apartment is kind of small", "Cats don't need much room.")
+    b._commit_pending()
+    assert [m["content"] for m in b._convo.history] == [
+        "i'm thinking about getting a cat. but my apartment is kind of small",
+        "Cats don't need much room.",
+    ]

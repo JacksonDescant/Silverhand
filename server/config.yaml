@@ -32,7 +32,7 @@ brain:
 
 stt:
   engine: parakeet-mlx
-  model: mlx-community/parakeet-tdt-0.6b-v3
+  model: mlx-community/parakeet-tdt-0.6b-v2      # English-only: v3 (multilingual) heard a lone "okay" as Russian "Окей"
   unclear_below: 0.5                 # sentence confidence under this marks the transcript as unclear ("sorry, what?")
 
 turn:
@@ -43,7 +43,7 @@ turn:
     stop_secs: 0.2
   smart_turn:
     analyzer: local_v3               # Pipecat LocalSmartTurnAnalyzerV3 (Smart Turn v3.2, CPU ONNX)
-    max_silence_secs: 3.0            # force end of turn after this much silence
+    max_silence_secs: 1.5            # if Smart Turn thinks they're mid-thought, still answer after this much silence (was 3.0: felt like dead air)
 
 tts:
   engine: qwen3-tts                  # M2 starting engine; M3 bake-off picks the winner
@@ -52,6 +52,7 @@ tts:
   reference_voice_dir: persona/voice
   sample_rate: 24000
   streaming_interval: 0.32           # seconds of audio per streamed chunk (~150 ms to first audio, measured)
+  first_sentence_then_rest: true     # 2 TTS calls per reply instead of 1 per sentence: less choppy intonation
   bakeoff_candidates: [higgs-tts-3, chatterbox-turbo, qwen3-tts, csm-1b, pocket-tts]
 
 memory:
@@ -70,6 +71,7 @@ transport:
 
 voice:
   keep_gpu_warm: true                # tiny GPU work while the user speaks, so the brain isn't clocked down at turn end
+  greet_on_connect: true             # she speaks first when you connect, like someone noticing you walk in
 
 persona:
   character_file: persona/character.md

@@ -16,6 +16,7 @@ from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
 
 from server.voice import mlx_thread
+from server.voice.aggregation import FirstSentenceThenRestAggregator
 
 
 def _next_pcm16(stream: Iterator) -> bytes | None:
@@ -44,9 +45,20 @@ def load_reference(reference_wav: Path, sample_rate: int):
 
 
 class CloneTTSService(TTSService):
-    def __init__(self, *, model_dir: Path, reference_wav: Path, reference_text: str, streaming_interval: float, **kwargs):
+    def __init__(
+        self,
+        *,
+        model_dir: Path,
+        reference_wav: Path,
+        reference_text: str,
+        streaming_interval: float,
+        first_sentence_then_rest: bool = True,
+        **kwargs,
+    ):
         settings = TTSSettings(model=model_dir.name, voice=reference_wav.stem, language=Language.EN)
         super().__init__(push_start_frame=True, push_stop_frames=True, sample_rate=24000, settings=settings, **kwargs)
+        if first_sentence_then_rest:  # see aggregation.py: fewer intonation resets than one TTS call per sentence
+            self._text_aggregator = FirstSentenceThenRestAggregator()
         self._model = load_tts(model_dir)
         self._ref_audio = load_reference(reference_wav, self._model.sample_rate)
         self._ref_text = reference_text

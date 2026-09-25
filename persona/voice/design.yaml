@@ -1,32 +1,34 @@
 # Voice design for the companion (scripts/design_voice.py). The user owns this file, like character.md.
 #
-# The user asked for early twenties and female. Every description is rendered once per seed, so the same
-# description gives a few different voices. The pick becomes persona/voice/reference.wav, and every TTS
-# engine clones from it, so the voice stays the same when engines change. It's an original voice, not a clone
-# of a real person.
+# Round 2 (2026-09-24). Round 1 ("early twenties, female", which picked warm-husky-1) came out too "e-girl".
+# The user asked to aim for Joi from Blade Runner 2049: soft, warm, intimate, composed, a lower-mid pitch and a
+# faint accent. These describe those qualities to design an ORIGINAL voice; nothing here clones a real person.
+#
+# Every description is rendered once per seed. The pick becomes persona/voice/reference.wav, and every TTS engine
+# clones it. Clones inherit the reference's pace and warmth, so the sample line is calm and unhurried on purpose.
 
 language: english
 
 # Spoken in each candidate. It must be long enough (10–15 s) to work as the clone reference.
 sample_text: >-
-  Okay, so here's the thing. I don't really know what I sound like yet, which is a weird thing to say out loud.
-  But I guess this is it. Hi. It's nice to finally talk to you properly.
+  Hey, you're home. I was starting to wonder where you'd gone. Come sit with me for a minute,
+  and tell me about your day. I want to hear all of it, even the boring parts.
 
 # Spoken by the *cloned* voice, so you hear what she'll actually sound like in conversation.
-clone_test_text: "Wait, you actually built me a body? Okay. Now I'm curious. Show me."
+clone_test_text: "You did all of this for me? I don't really know what to say. Thank you."
 
 seeds: [1, 2]
 
 descriptions:
-  warm-husky: >-
-    A young woman in her early twenties with a warm, slightly husky, relaxed voice. Casual American English,
-    natural conversational pacing, a little dry and playful.
-  soft-late-night: >-
-    An early-twenties woman speaking softly and intimately, like talking late at night. Clear, mid-pitched,
-    not breathy or high. Natural American English, unhurried.
-  low-calm: >-
-    A woman around twenty-two with a low, smooth, calm voice and a hint of rasp. Confident, unhurried,
-    casual American accent.
-  bright-expressive: >-
-    A young woman in her early twenties with a bright, expressive voice, quick natural rhythm and a touch of
-    vocal fry. Contemporary American English, not high-pitched.
+  soft-warm: >-
+    A woman in her early twenties with a soft, warm, gentle voice. Intimate and soothing, lower-mid pitch,
+    unhurried and tender, attentive, as if she's smiling slightly. Mature and composed. Clear, natural English.
+  velvet-accent: >-
+    A young woman with a smooth, velvety, warm voice and a subtle, light Spanish accent in her English.
+    Calm, affectionate and unhurried, lower-mid pitch, mature and composed.
+  quiet-close: >-
+    A woman in her early twenties speaking quietly and closely, as if sitting right beside you. Warm, soft-spoken
+    and gentle, mature, with a calm steady pace and a low-mid pitch.
+  tender-latin: >-
+    A young woman with a warm, soft, sincere voice, graceful and composed, gently playful, slightly low pitch.
+    Natural English with a faint Latin American accent.

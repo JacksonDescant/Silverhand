@@ -19,7 +19,14 @@ import numpy as np
 import psutil
 import soundfile as sf
 import soxr
-from pipecat.frames.frames import Frame, InputAudioRawFrame, StartFrame, TTSAudioRawFrame
+from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
+    Frame,
+    InputAudioRawFrame,
+    StartFrame,
+    TTSAudioRawFrame,
+)
 from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.workers.runner import WorkerRunner
@@ -66,7 +73,8 @@ def user_audio() -> list[np.ndarray]:
 
 
 class ReplyCapture(FrameProcessor):
-    """Sits where the output transport would be: records when her audio arrives and what it sounds like."""
+    """Sits where the output transport would be. It records when her audio arrives and what it sounds like, and
+    emits the bot started/stopped speaking frames a real transport would, so the session log and history work."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -82,11 +90,18 @@ class ReplyCapture(FrameProcessor):
     def reply_finished(self) -> bool:
         return self.last_audio is not None and time.perf_counter() - self.last_audio > QUIET_AFTER_REPLY_S
 
+    async def bot_stopped(self) -> None:
+        for d in (FrameDirection.UPSTREAM, FrameDirection.DOWNSTREAM):
+            await self.push_frame(BotStoppedSpeakingFrame(), d)
+
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, TTSAudioRawFrame) and self.turn_start is not None:
             now = time.perf_counter()
-            self.first_audio = self.first_audio or now
+            if self.first_audio is None:
+                self.first_audio = now
+                for d in (FrameDirection.UPSTREAM, FrameDirection.DOWNSTREAM):
+                    await self.push_frame(BotStartedSpeakingFrame(), d)
             self.last_audio = now
             self.audio.append(frame.audio)
             self.sample_rate = frame.sample_rate
@@ -130,12 +145,13 @@ class ScriptedUser(FrameProcessor):
             while not self._capture.reply_finished() and waited < REPLY_TIMEOUT_S:
                 await self._silence(0.1)
                 waited += 0.1
+            await self._capture.bot_stopped()
             self._results.append({"user": line, "first_audio": self._capture.first_audio, "turn_start": self._capture.turn_start,
                                   "audio": b"".join(self._capture.audio), "rate": self._capture.sample_rate})
         self.done.set()
 
 
-async def run() -> list[dict]:
+async def run() -> tuple[list[dict], Path]:
     clips = user_audio()
     stages = build_stages(*reference_voice())
     capture, results = ReplyCapture(), []
@@ -154,14 +170,14 @@ async def run() -> list[dict]:
     await running
     for result, stats in zip(results, stages.brain.stats_log):
         result["stats"] = stats
-    return results
+    return results, stages.brain.session.path
 
 
 def main() -> None:
     cfg = load_config()
     reference_voice()
     load_parakeet(local_model_path(cfg["stt"]["model"]))
-    results = asyncio.run(run())
+    results, session_path = asyncio.run(run())
 
     parakeet = load_parakeet(local_model_path(cfg["stt"]["model"]))
     latencies = []
@@ -196,6 +212,7 @@ def main() -> None:
     print(f"memory: voice process peak {mx.get_peak_memory() / 2**30:.1f} GB MLX + {psutil.Process().memory_info().rss / 2**30:.1f} GB RSS; "
           f"brain server {brain_rss / 2**30:.1f} GB RSS")
     print(f"replies saved in {OUT_DIR}")
+    print(f"session log: {session_path}")
 
 
 if __name__ == "__main__":

@@ -51,7 +51,7 @@ Transport:
 | Layer | Primary | Fallback |
 |---|---|---|
 | Brain + vision | Toggle `brain.profile` (or `make server BRAIN=…`): **fast** is Gemma 4 26B-A4B Heretic 4-bit (default); **dense** is Gemma 4 31B QAT Heretic 4-bit plus its MTP drafter. Both are uncensored, keep vision, and are served by `mlx_vlm.server` (`APC_ENABLED=1`). | Only if both disappoint: stock Gemma 4 QAT 4-bit, Qwen3.6-35B-A3B 4-bit (thinking off), Gryphe StyleTune-V2. oMLX as alternate server. |
-| STT | parakeet-mlx (Parakeet-TDT-0.6B v3, streaming) | FluidAudio Swift sidecar on the Neural Engine; mlx-whisper |
+| STT | parakeet-mlx (Parakeet-TDT-0.6B **v2**, English-only; v3 is multilingual and transcribed a lone "okay" as Cyrillic) | FluidAudio Swift sidecar on the Neural Engine; mlx-whisper |
 | VAD / turn-taking | Silero VAD + Pipecat Smart Turn v3.2 (`LocalSmartTurnAnalyzerV3`, CPU) | — |
 | TTS | M3 bake-off: Higgs TTS 3 (4B), Chatterbox-Turbo, Qwen3-TTS 1.7B Base, CSM-1B/Marvis | Pocket TTS (100M, CPU, built into Pipecat) |
 | Reference voice | One original voice designed with Qwen3-TTS VoiceDesign; every engine clones from its reference set | — |

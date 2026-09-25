@@ -1,4 +1,4 @@
-.PHONY: setup models server chat voice voice-smoke voice-candidates voice-pick bench persona-check test check
+.PHONY: setup models server chat voice voice-smoke voice-candidates voice-pick tts-bakeoff bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -33,6 +33,9 @@ voice-candidates:  ## render early-20s female voice candidates from persona/voic
 
 voice-pick:  ## make a candidate the reference voice: make voice-pick NAME=warm-husky-1
 	uv run python -m scripts.design_voice pick $(NAME)
+
+tts-bakeoff:  ## the same lines in her voice through every candidate TTS engine, for blind listening
+	uv run python -m scripts.tts_bakeoff
 
 persona-check:  ## scripted prompts that test for assistant habits and willingness to disagree
 	uv run python -m scripts.persona_check

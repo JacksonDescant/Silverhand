@@ -93,6 +93,10 @@ class Conversation:
         self.history += [self._pending, {"role": "assistant", "content": reply}]
         self._pending = None
 
+    def discard(self) -> None:
+        """Drop the prepared user message without a reply (she was cut off before saying anything)."""
+        self._pending = None
+
     def reset(self) -> None:
         self.history.clear()
         self._pending = None
