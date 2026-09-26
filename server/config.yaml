@@ -52,6 +52,18 @@ tts:
       model: bosonai/higgs-tts-3-4b  # research/non-commercial license: fine for this personal project
       temperature: 1.0
       lookahead_frames: 8            # streaming decode context; 8 = identical to one-shot decode (60 dB SNR), +200 ms
+      # Her pace per emotion, as Higgs speed tokens: very_slow | slow | fast | very_fast | none. `default` covers
+      # neutral, wry, untagged replies and anything unlisted. The tokens are gentle (fast ≈ +3–8%, very_fast
+      # ≈ +12%, slow ≈ −10%), and most Higgs emotions slow her on their own, so "none" keeps that slowing.
+      pace:
+        default: fast                # a little quicker than the reference voice
+        excited: very_fast           # enthusiasm alone runs 7% slower; with very_fast, 5% quicker
+        amused: fast
+        curious: fast                # no Higgs emotion (see markup.py), so just her everyday pace
+        irritated: none              # bitterness alone already runs ~7% quicker
+        warm: none                   # tender: affection runs ~7% slower, and speed tokens don't move it
+        tired: none                  # ~10% slower
+        sad: none                    # ~12% slower
     qwen3-tts:                       # fast (~150 ms first audio) but neutral delivery; markup is stripped
       model: mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16
       streaming_interval: 0.32

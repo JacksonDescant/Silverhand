@@ -14,13 +14,15 @@ HIGGS_EMOTIONS = {
     "excited": "enthusiasm",
     "sad": "sadness",
     "warm": "affection",
-    "curious": "contemplation",
     "irritated": "bitterness",
     "tired": "helplessness",
 }
+# No Higgs emotion for curious: its nearest, contemplation, is pondering and slows her ~20% (measured 2026-09-25).
+# Her pace per emotion comes from config (tts.engines.higgs-tts-3.pace), as one of Higgs's speed tokens.
+HIGGS_SPEEDS = ("very_slow", "slow", "fast", "very_fast")
 # Each sound effect is paired with its written sound, as Higgs's model card requires.
 HIGGS_SOUNDS = {"laugh": "<|sfx:laughter|>Haha,", "chuckle": "<|sfx:laughter|>Hehe,", "sigh": "<|sfx:sigh|>Ahh."}
-HIGGS_EMOTION_TOKEN = re.compile(r"<\|emotion:[a-z_]+\|>")
+HIGGS_DELIVERY = re.compile(r"(?:<\|(?:emotion:[a-z_]+|prosody:speed_[a-z_]+)\|>)+")  # sentence-level tokens
 
 
 def canonical(event) -> str:
@@ -45,20 +47,31 @@ def _tidy(text: str) -> str:
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
-def to_higgs(text: str) -> str:
-    """Higgs TTS 3: emotion tokens, sound effects with their written sounds, and '...' as an explicit pause."""
+def higgs_speed(emotion: str | None, pace: dict | None) -> str:
+    """Her speed token for an emotion (None = no emotion tagged), from the pace map; `default` covers the rest."""
+    if not pace:
+        return ""
+    speed = pace.get(emotion, pace.get("default")) if emotion else pace.get("default")
+    return f"<|prosody:speed_{speed}|>" if speed in HIGGS_SPEEDS else ""
+
+
+def to_higgs(text: str, pace: dict | None = None) -> str:
+    """Higgs TTS 3: emotion tokens, each followed by its pace (if a pace map is given), sound effects with their
+    written sounds, and '...' as an explicit pause."""
     out = []
     for event in _events(text):
         if isinstance(event, Text):
             out.append(event.text.replace("...", " <|prosody:pause|> "))
         elif isinstance(event, Vocal) and event.name in HIGGS_SOUNDS:
             out.append(f" {HIGGS_SOUNDS[event.name]} ")
-        elif isinstance(event, Emotion) and event.name in HIGGS_EMOTIONS:
-            out.append(f"<|emotion:{HIGGS_EMOTIONS[event.name]}|>")
+        elif isinstance(event, Emotion):
+            if event.name in HIGGS_EMOTIONS:
+                out.append(f"<|emotion:{HIGGS_EMOTIONS[event.name]}|>")
+            out.append(higgs_speed(event.name, pace))
     return _tidy("".join(out))
 
 
-def leading_higgs_emotion(text: str) -> str | None:
-    """The emotion token a Higgs chunk opens with, if any (delivery tokens belong at the start)."""
-    match = HIGGS_EMOTION_TOKEN.match(text)
+def leading_delivery(text: str) -> str | None:
+    """The emotion and speed tokens a Higgs chunk opens with, if any (sentence-level tokens belong at the start)."""
+    match = HIGGS_DELIVERY.match(text)
     return match.group(0) if match else None

@@ -2,7 +2,7 @@
 
 Engines, both measured on an M5 Pro:
 - **higgs-tts-3** (default): picked by the user in a blind listen for sounding like speech, not reading. It
-  performs her markup: emotion, laughs, sighs, pauses. Streamed by server/voice/higgs.py: ~0.8x real time,
+  performs her markup: emotion, laughs, sighs, pauses, and a pace per emotion (tts.engines.higgs-tts-3.pace). Streamed by server/voice/higgs.py: ~0.8x real time,
   first audio ~0.6–0.8 s into a line.
 - **qwen3-tts**: fast (~150 ms first audio, ~0.4x real time) but neutral; markup is stripped.
 
@@ -22,7 +22,7 @@ from pipecat.transcriptions.language import Language
 
 from server.voice import mlx_thread
 from server.voice.aggregation import FirstSentenceThenRestAggregator
-from server.voice.markup import leading_higgs_emotion, strip_markup, to_higgs
+from server.voice.markup import higgs_speed, leading_delivery, strip_markup, to_higgs
 
 
 @lru_cache(maxsize=2)
@@ -62,23 +62,27 @@ class HiggsEngine:
     renders_markup = True
 
     def __init__(self, model, reference_wav: Path, reference_text: str, temperature: float = 1.0,
-                 lookahead_frames: int = 8, **_):
+                 lookahead_frames: int = 8, pace: dict | None = None, **_):
         self._model = model
         self.sample_rate = model.sample_rate
         self._ref_codes = mlx_thread.run_sync(model.encode_reference_audio, str(reference_wav))  # encode once
         self._ref_text = reference_text
         self._temperature = temperature
         self._lookahead = lookahead_frames
-        self._emotion: dict[str, str] = {}  # context_id -> the reply's current emotion token
+        self._pace = pace or {}
+        self._delivery: dict[str, str] = {}  # context_id -> the reply's current emotion and speed tokens
 
     def prepare(self, text: str, context_id: str) -> str:
         """Translate her markup. A reply is voiced in two chunks (aggregation.py), and Higgs wants delivery tokens
-        at the start of each one, so the reply's emotion is carried into chunks that don't open with their own."""
-        higgs = to_higgs(text)
-        if emotion := leading_higgs_emotion(higgs):
-            self._emotion = {context_id: emotion}
-        elif carried := self._emotion.get(context_id):
+        at the start of each one, so the reply's emotion and pace are carried into chunks that don't open with
+        their own. A reply with no emotion is spoken at her default pace."""
+        higgs = to_higgs(text, self._pace)
+        if delivery := leading_delivery(higgs):
+            self._delivery = {context_id: delivery}
+        elif carried := self._delivery.get(context_id):
             higgs = carried + higgs
+        else:
+            higgs = higgs_speed(None, self._pace) + higgs
         return higgs
 
     def stream(self, text: str) -> Iterator[np.ndarray]:
