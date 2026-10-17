@@ -74,7 +74,8 @@ Her in view, passthrough on, depth occlusion on, idle animation, face shapes ani
 show **≥72 fps, stable**. If not, cut in this order: hair LOD, body LOD, textures to 1K, simpler skin shader. If she
 still misses it or looks uncanny, you choose the fallback: MetaPerson Creator, then Microsoft Rocketbox.
 
-Until the gate passes, body and locomotion work uses a placeholder (Mixamo's Y Bot).
+Until the gate passes, body and locomotion work uses a placeholder (Mixamo's Y Bot; the clip list is in
+`docs/animations.md`).
 
 ## Reference: MetaHuman LODs (Epic, 2026)
 
