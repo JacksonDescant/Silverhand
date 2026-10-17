@@ -38,7 +38,7 @@ scene labels                                               │
                                            Tag parser → voice (MiniCPM-o 4.5 speaks Gemma's exact words, cloned reference voice)
 avatar playback  ◀─── WebRTC audio ────────────────        │
 lip-sync (uLipSync → later server-side face curves)        │
-avatar intents   ◀─── data channel (JSON) ─────────  Intent emitter (walk_to, sit, look_at, gesture…)
+avatar intents   ◀─── data channel (JSON) ─────────  Intents: brain tags + BodyDirector (gaze, nods, placement; CPU)
 ```
 
 Orchestration: **Pipecat** (Python).
@@ -58,7 +58,7 @@ Transport:
 | Object detection | YOLOE → CoreML + ByteTrack | — |
 | Memory | Mem0 (local mode) + Qdrant embedded + Qwen3-Embedding-0.6B (MLX); `data/companion.db` for episodes/diary/relationship summary | DIY SQLite (FTS5 + sqlite-vec) |
 | Headset transport | LiveKit Unity SDK 2.x + Pipecat `LiveKitTransport` + local `livekit-server` (pending M4.5 spike) | Pipecat WebSocket transport |
-| Avatar (free only) | MetaPerson Creator (first avatar free) | MetaHuman (low LOD, stretch goal); Microsoft Rocketbox (MIT) |
+| Avatar (free only) | **MetaHuman** (UE 5.8 on the Mac → face baked to ARKit shapes in Blender → Unity, LOD2–3; `docs/avatar-pipeline.md`) | MetaPerson Creator; Microsoft Rocketbox (MIT) |
 | Lip-sync (client) | uLipSync on her incoming voice audio | Server-generated, timestamped ARKit/viseme curves over the data channel |
 | Full-duplex | Watch-list only: MiniCPM-o duplex via llama.cpp-omni, but only MiniCPM's own LLM can drive it (PLAN.md M8) | — |
 

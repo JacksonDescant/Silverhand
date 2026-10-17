@@ -162,6 +162,9 @@ backchannels feel natural rather than mechanical, and the feel-log shows improve
 
 ## M4.5 — Transport spike + Unity learning track (runs in parallel with M2–M4)
 
+> **2026-10-16:** folded into M5. The plan is `docs/m5-body.md`; the user's setup steps are
+> `docs/unity-setup.md`. The transport checks below are its Phase 3 gate.
+
 This is the riskiest integration in the project, and the user is new to Unity, so start it early instead of at M5.
 
 **User learning track** (at their own pace, starting during M1–M2; Claude Code writes a checklist in `docs/unity-learning.md` with current links):
@@ -189,6 +192,11 @@ This is the riskiest integration in the project, and the user is new to Unity, s
 ---
 
 ## M5 — The body: Quest 3S client
+
+> **2026-10-16:** replaced by `docs/m5-body.md`. Changes from the tasks below: **MetaHuman is the primary
+> avatar** (stock preset first; MetaPerson Creator then Rocketbox are fallbacks at a Quest perf gate,
+> `docs/avatar-pipeline.md`), and she moves **on her own** as well as on brain tags (a CPU `BodyDirector` on the Mac,
+> a first slice of M7). Decisions row 22.
 
 **Tasks**
 1. Build the connection on the transport chosen in M4.5 (`docs/transport-spike.md`). Don't start M5 until M4.5 passes.

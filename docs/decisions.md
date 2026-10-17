@@ -38,6 +38,7 @@ Architecture and model decisions, with the reasoning and sources behind each one
 | 19 | Her pace (2026-09-25) | Emotion tokens only; curious → Higgs `contemplation` | Pace per emotion as Higgs speed tokens (`tts.engines.higgs-tts-3.pace`); curious has no Higgs emotion | The user wanted her a little quicker, or paced by what she's saying. Measured on her voice (paired, 3 seeds × 4 lines): almost every Higgs emotion slows her (contemplation −20%, sadness −12%, helplessness −10%, affection/amusement/enthusiasm −7%); only bitterness speeds her up (+7%). She tags most replies, so live she ran slower than her own voice. The speed tokens are gentle: fast +3–8%, very_fast +12%, slow −10%, a little stronger when repeated per sentence; they don't move affection. Her replies from the 2026-09-24 session came out 10–42% quicker. |
 | 20 | Hearing and voice (2026-10-16) | Parakeet-TDT v2 STT; Higgs TTS 3 (Qwen3-TTS as a switch); a voice designed with Qwen3-TTS VoiceDesign | **MiniCPM-o 4.5** (`openbmb/MiniCPM-o-4_5`, Apache-2.0), converted to MLX 8-bit by `make models` and run in-process with mlx-vlm 0.7.2. It hears and voices her; **Gemma still writes every word**. The voice is a placeholder, MiniCPM's own default (`persona/voice/reference.wav`) | The user's call: MiniCPM-o for voice and senses, Gemma for the brain, a generic voice for now, and every old sample scrapped. Details in the 2026-10-16 section at the end. |
 | 21 | Her hearing their tone (2026-10-16) | Words only | Three signals reach Gemma: inline sound cues from MiniCPM ("(laughing)", "(sighing)", "(crying)"), plus a `their voice` context note from prosody and audeering's arousal/valence model, both read against the user's own baseline. Details in the 2026-10-16 tone section at the end. |
+| 22 | Body and avatar (2026-10-16) | M4.5 transport spike, then M5 with MetaPerson Creator first, MetaHuman as a stretch; she moves only on brain tags | **One M5** (`docs/m5-body.md`) folding in the M4.5 spike. **MetaHuman** is the primary avatar (stock preset first), MetaPerson Creator then Rocketbox the fallbacks at a Quest perf gate. **Directed + autonomous** movement: a CPU `BodyDirector` on the Mac moves her between turns; brain tags override it. Mac-only at runtime; the user's Windows PC only for one-off authoring if needed. | The user's choices. MetaHuman Creator runs in UE 5.8 on macOS and its licence allows Unity, but there's no official Unity path and mobile LOD faces are joint-only (RigLogic), so the face is baked to ARKit shapes in Blender. Quest Link is Windows-only, so she renders on the headset. Details in the 2026-10-16 body section at the end. |
 
 **Estimated memory budget:** ~22–30 GB total, against a 45 GB cap.
 
@@ -163,3 +164,43 @@ gaps. MiniCPM takes no speed instruction, so the audio is time-compressed with W
 
 Her words were heard back exactly at every speed. Speeding up the reference clip instead only reached 174–188 wpm.
 The user set 1.2× (~192 wpm).
+
+## 2026-10-16 — Her body (row 22)
+
+The user wants her in the room through the Quest 3S: a MetaHuman in passthrough, with "full locomotion". They chose
+**directed + autonomous** movement over brain-tags-only and over a physics-simulated body, a stock MetaHuman preset
+now (they'll design her later), and Mac-only at runtime (their Windows PC with an RTX 4070 is fine for one-off
+authoring, never for anything that has to run alongside the Mac).
+
+**Rendering.** Quest Link is Windows-only and would need both machines live, so she runs as a standalone Android app
+on the headset. The Quest's mobile GPU is the budget: ≥72 fps, under 200 draw calls, under 1.5M triangles per frame;
+for one character about 30–50k triangles, ≤~120 bones, 2K textures.
+
+**MetaHuman.** Licence: the Unreal EULA since June 2025 allows other engines; free for this project. MetaHuman
+Creator runs inside UE 5.8 on macOS (since 5.7); autorig and texture synthesis are cloud services. No official Unity
+path and no public report of one on standalone Quest. The face is the hard part: blendshapes exist only on LOD0, and
+mobile LODs (LOD3: head 2.5k vertices, 283 joints) are pure RigLogic joints. Plan: bake ARKit-52 shapes into the LOD3
+head (Unreal pose export, or Blender with Poly Hammer's Character DNA, free since July 2026), strip the skeleton to
+Humanoid, merge meshes, card hair. If she misses 72 fps or looks uncanny, the user picks MetaPerson Creator or
+Rocketbox; the body code is avatar-agnostic.
+
+**Client stack** (versions checked 2026-10-16): Unity 6.3 LTS + URP (Meta XR Core SDK / MRUK 207 need ≥ 6000.0.66f2;
+Meta's URP doesn't support 6.5 yet), OpenXR, MRUK `SceneNavigation` for a runtime NavMesh and `SeatPoses` for
+couches, Depth API occlusion (works on 3S from the tracking cameras), LiveKit Unity SDK 2.1.0 (adds echo cancellation
+on the Unity audio path; Android supported, Quest not officially), uLipSync on the same AudioSource, Mixamo clips.
+
+**Autonomy.** The director runs on the CPU in the bot process, never the LLM: gaze while listening and thinking,
+nods at their mid-turn pauses, keeping a social distance, drifting to their periphery in lulls, sitting after a long
+lull. It's the first slice of M7's placement. Brain move tags lock it out for a while.
+
+Sources:
+- MetaHuman licence: https://www.cgchannel.com/2025/06/you-can-now-sell-metahumans-or-use-them-in-unity-or-godot/
+- MetaHuman 5.7 (macOS): https://dev.epicgames.com/documentation/metahuman/metahuman-5-7-release-notes
+- MetaHuman LODs: https://dev.epicgames.com/documentation/metahuman/platform-support-and-lod-specifications-for-metahumans
+- Character DNA (free): https://digitalproduction.com/2026/07/22/character-dna-goes-free/
+- Meta XR Core SDK 203 (Unity minimum): https://developers.meta.com/horizon/downloads/package/meta-xr-core-sdk/203.0/
+- MRUK NavMesh sample: https://developers.meta.com/horizon/documentation/unity/unity-sample-mruk-navmesh
+- Depth API: https://developers.meta.com/horizon/documentation/unity/unity-depthapi-occlusions-get-started
+- LiveKit Unity SDK: https://github.com/livekit/client-sdk-unity
+- livekit-server local: https://docs.livekit.io/home/self-hosting/local
+- Quest performance targets: https://developers.meta.com/horizon/resources/device-optimization-comparison/
