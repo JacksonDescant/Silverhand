@@ -31,7 +31,7 @@ turn:
     start_secs: 0.2
     stop_secs: 0.2
   smart_turn:                        # Pipecat LocalSmartTurnAnalyzerV3 (Smart Turn v3.2, CPU ONNX)
-    max_silence_secs: 1.5            # if Smart Turn thinks they're mid-thought, still answer after this much silence (was 3.0: felt like dead air)
+    max_silence_secs: 1.0            # if Smart Turn thinks they're mid-thought, still answer after this much silence (3.0, then 1.5: felt slow; 1.0 since 2026-10-17)
 
 senses:                              # MiniCPM-o 4.5 hears them and voices her; it never writes her words (docs/decisions.md)
   model: openbmb/MiniCPM-o-4_5       # Apache-2.0; `make models` converts it to MLX: models/MiniCPM-o-4_5-mlx-<bits>bit
@@ -41,7 +41,7 @@ senses:                              # MiniCPM-o 4.5 hears them and voices her; 
   reference_voice: persona/voice/reference.wav                 # EARS speaker p056 (persona/voice/README.md)
   hearing:
     unclear_below: 0.75              # transcript confidence (geometric mean token prob) under this: "may have misheard"
-    listen_for_sounds: true          # then ask MiniCPM whether they laughed, sighed or cried (+~0.3 s per turn)
+    listen_for_sounds: false         # ask MiniCPM whether they laughed, sighed or cried (+~0.3 s per turn). Off since 2026-10-17: the user chose speed
   tone:                              # how they sound compared with their usual (server/voice/tone.py), on the CPU
     affect_model: models/w2v2-L-robust-12   # audeering wav2vec2, arousal/valence/dominance; CC BY-NC-SA 4.0
     affect_url: https://zenodo.org/api/records/6221127/files/w2v2-L-robust-12.6bc4a7fd-1.1.0.zip/content

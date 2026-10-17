@@ -110,6 +110,10 @@ class FakeHeadset:
             if message.get("type") == "intent" and message["layer"] == "locomotion":
                 self._tasks.append(asyncio.create_task(self._act(message)))
 
+        @self.room.on("participant_connected")
+        def on_participant(participant):  # the bot joined after us; LiveKit doesn't replay data, so say it again
+            self._tasks.append(asyncio.create_task(self.announce()))
+
         @self.room.on("track_subscribed")
         def on_track(track: rtc.Track, publication, participant):
             if track.kind == rtc.TrackKind.KIND_AUDIO:
@@ -120,10 +124,14 @@ class FakeHeadset:
         track = rtc.LocalAudioTrack.create_audio_track("mic", self._source)
         await self.room.local_participant.publish_track(
             track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
+        if self.room.remote_participants:  # the bot is already in the room
+            await self.announce()
+        self._tasks.append(asyncio.create_task(self._poses()))
+
+    async def announce(self) -> None:
         await self.send(Hello(client="body-smoke", avatar_height=1.68))
         await self.send(ROOM)
         await self.send(self.body)
-        self._tasks.append(asyncio.create_task(self._poses()))
 
     async def send(self, message, reliable: bool = True) -> None:
         await self.room.local_participant.publish_data(json.dumps(to_wire(message)), reliable=reliable)

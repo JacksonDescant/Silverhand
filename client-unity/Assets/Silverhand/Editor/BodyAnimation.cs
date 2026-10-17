@@ -110,12 +110,17 @@ namespace Silverhand.Editor
                 }
                 take.name = name;
                 take.loopTime = Looping.Contains(name);
-                // In place: the NavMesh agent and HumanoidBody move and turn her; height comes from the pose.
-                take.lockRootRotation = true;
+                var sitting = name is "stand_to_sit" or "sitting_idle" or "sit_to_stand";
+                // The clip's own travel and turning are extracted as root motion, and the Animator discards root
+                // motion (applyRootMotion off), so only the NavMesh agent and HumanoidBody move and turn her.
+                // Baking it into the pose instead made the walk drift ahead in a straight line and snap back at
+                // every loop (first humanoid session). Sitting keeps its baked motion: it sat right.
+                take.lockRootRotation = sitting;
+                take.lockRootPositionXZ = sitting;
                 take.lockRootHeightY = true;
-                take.lockRootPositionXZ = true;
                 take.keepOriginalOrientation = true;
-                take.keepOriginalPositionY = name is "stand_to_sit" or "sitting_idle" or "sit_to_stand";
+                take.keepOriginalPositionY = sitting;
+                take.heightFromFeet = !sitting;
                 take.keepOriginalPositionXZ = false;
                 importer.clipAnimations = new[] { take };
                 importer.SaveAndReimport();
@@ -157,10 +162,20 @@ namespace Silverhand.Editor
             TalkingLayer(controller, clips, mask);
             GestureLayer(controller, clips, mask);
             AssetDatabase.SaveAssets();
-            Debug.Log($"[Silverhand] built {ControllerPath} from {clips.Count} clips: {string.Join(", ", clips.Keys.OrderBy(k => k))}");
+            Debug.Log($"[Silverhand] built {ControllerPath} from {clips.Count} clips: {string.Join(", ", clips.Keys.OrderBy(k => k))}; " +
+                      $"walk clip speed {WalkClipSpeed():F2} m/s");
         }
 
         public static string GestureTrigger(string clip) => "G_" + clip;
+
+        /// <summary>How fast the walk clip travels (m/s, from its extracted root motion), so HumanoidBody can play it
+        /// at the speed she's actually moving and her feet don't slide. 0 if the clip was downloaded in place.</summary>
+        public static float WalkClipSpeed()
+        {
+            var walk = AssetDatabase.LoadAllAssetsAtPath($"{ClipDir}/walk.fbx").OfType<AnimationClip>()
+                .FirstOrDefault(c => !c.name.StartsWith("__preview__"));
+            return walk != null ? new Vector3(walk.averageSpeed.x, 0f, walk.averageSpeed.z).magnitude : 0f;
+        }
 
         static void BaseLayer(AnimatorController controller, Dictionary<string, AnimationClip> clips)
         {

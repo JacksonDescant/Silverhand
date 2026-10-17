@@ -46,7 +46,8 @@ namespace Silverhand.Body
         [Tooltip("Turn to face the user when they're further than this off her front, while she's idle.")]
         [SerializeField] float faceUserBeyondDegrees = 55f;
 
-        static readonly Dictionary<string, float> Speeds = new() { ["slow"] = 0.55f, ["normal"] = 0.8f, ["brisk"] = 1.2f };
+        // A relaxed indoor walk is ~1 m/s; slower than ~0.7 the walk clip has to play in slow motion.
+        static readonly Dictionary<string, float> Speeds = new() { ["slow"] = 0.7f, ["normal"] = 1.0f, ["brisk"] = 1.3f };
         static readonly int SpeedId = Animator.StringToHash("Speed"), WalkRateId = Animator.StringToHash("WalkRate"),
             SittingId = Animator.StringToHash("Sitting"), LeaningId = Animator.StringToHash("Leaning"),
             TalkVariantId = Animator.StringToHash("TalkVariant"), FidgetId = Animator.StringToHash("Fidget"),
@@ -165,7 +166,7 @@ namespace Silverhand.Body
         {
             Status(intent, IntentStatusStatus.Started);
             var target = intent.Target;
-            var speed = Speeds.GetValueOrDefault(intent.Speed, 0.8f);
+            var speed = Speeds.GetValueOrDefault(intent.Speed, 1.0f);
             string failure = null;
             switch (intent.Action)
             {
@@ -349,7 +350,7 @@ namespace Silverhand.Body
             {
                 case TargetKind.User:
                     var ahead = Vector3.ProjectOnPlane(User.forward, Vector3.up).normalized;
-                    return OnFloor(User.position + ahead * 1.0f, out point);
+                    return OnFloor(User.position + ahead * 1.2f, out point);  // close, not in their face
                 case TargetKind.Point when target.Point != null:
                     return OnFloor(new Vector3(target.Point.X, 0f, target.Point.Z), out point);
                 case TargetKind.Anchor when target.Anchor != null && room.Anchors.TryGetValue(target.Anchor, out var anchor):
@@ -404,7 +405,7 @@ namespace Silverhand.Body
             var moving = _agent.enabled && _agent.velocity.sqrMagnitude > 0.0025f;
             var velocity = moving ? _agent.velocity.magnitude : 0f;
             _anim.SetFloat(SpeedId, moving ? 1f : 0f, 0.15f, Time.deltaTime);
-            _anim.SetFloat(WalkRateId, moving ? Mathf.Clamp(velocity / walkClipSpeed, 0.5f, 1.5f) : 1f, 0.2f, Time.deltaTime);
+            _anim.SetFloat(WalkRateId, moving ? Mathf.Clamp(velocity / walkClipSpeed, 0.4f, 1.5f) : 1f, 0.2f, Time.deltaTime);
             if (moving)
                 transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(Vector3.ProjectOnPlane(_agent.velocity, Vector3.up)), Time.deltaTime * 6f);
             else if (_routine == null && !_busy && _posture == BodyStatePosture.Standing)

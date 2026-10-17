@@ -35,6 +35,8 @@ namespace Silverhand.Net
         [SerializeField] bool echoCancellation = true;
         [SerializeField] float retrySeconds = 3f;
 
+        /// <summary>The room is joined and she (the bot) is in it, so messages will be heard. Fires again if
+        /// she rejoins. LiveKit doesn't keep data for participants who join later, so announce state here.</summary>
         public event Action Connected;
         public event Action Disconnected;
         public event Action<object> MessageReceived;
@@ -124,6 +126,7 @@ namespace Silverhand.Net
             _room.TrackSubscribed += OnTrackSubscribed;
             _room.DataReceived += OnData;
             _room.Disconnected += _ => _connected = false;
+            _room.ParticipantConnected += _ => Connected?.Invoke();  // she joined after us: tell her everything
             var connect = _room.Connect(url, token, new RoomOptions());
             yield return connect;
             if (connect.IsError)
@@ -135,7 +138,8 @@ namespace Silverhand.Net
             _connected = true;
             Debug.Log($"[Silverhand] joined her room at {url}");
             yield return PublishMicrophone();
-            Connected?.Invoke();
+            if (_room.RemoteParticipants.Count > 0)  // she was already there
+                Connected?.Invoke();
 
             while (_connected)
                 yield return null;

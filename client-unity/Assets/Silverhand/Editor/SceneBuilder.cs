@@ -26,6 +26,7 @@ namespace Silverhand.Editor
     public static class SceneBuilder
     {
         const string ScenePath = "Assets/Silverhand/Scenes/Main.unity";
+        const float HerHeight = 1.68f;
         const string MaterialDir = "Assets/Silverhand/Materials";
         const string CameraRig = "Packages/com.meta.xr.sdk.core/Prefabs/OVRCameraRig.prefab";
         const string MrukPrefab = "Packages/com.meta.xr.mrutilitykit/Core/Tools/MRUK.prefab";
@@ -77,17 +78,23 @@ namespace Silverhand.Editor
             var humanoid = controller != null && model != null;
             GameObject her;
             AudioSource voice;
+            var scale = 1f;
             if (humanoid)
             {
                 her = (GameObject)PrefabUtility.InstantiatePrefab(model);
                 her.name = "Her";
+                // The stand-in is ~1.8 m; she's 1.68 m (RoomReporter's avatar height).
+                var height = her.GetComponentsInChildren<SkinnedMeshRenderer>()
+                    .Select(r => r.bounds).Aggregate((a, b) => { a.Encapsulate(b); return a; }).size.y;
+                scale = height > 0.5f ? HerHeight / height : 1f;
+                her.transform.localScale = Vector3.one * scale;
                 var animator = her.GetComponent<Animator>();
                 animator.runtimeAnimatorController = controller;
                 animator.applyRootMotion = false;
                 animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                 var agent = her.AddComponent<NavMeshAgent>();
-                agent.radius = 0.22f;
-                agent.height = 1.7f;
+                agent.radius = 0.22f / scale;  // the agent's size scales with her transform
+                agent.height = HerHeight / scale;
                 agent.speed = 0.8f;
                 agent.angularSpeed = 0f;  // HumanoidBody turns her
                 agent.acceleration = 3f;
@@ -133,6 +140,9 @@ namespace Silverhand.Editor
             if (humanoid)
             {
                 var body = her.AddComponent<HumanoidBody>();
+                var walkSpeed = BodyAnimation.WalkClipSpeed() * scale;
+                if (walkSpeed > 0.3f)
+                    Set(body, "walkClipSpeed", walkSpeed);
                 Set(body, "connection", connection);
                 Set(body, "room", room);
                 Set(body, "navigation", navigation);
@@ -232,6 +242,7 @@ namespace Silverhand.Editor
                 case bool b: property.boolValue = b; break;
                 case int i when property.propertyType == SerializedPropertyType.Enum: property.enumValueIndex = i; break;
                 case int i: property.intValue = i; break;
+                case float f: property.floatValue = f; break;
                 case string s: property.stringValue = s; break;
                 case UnityEngine.Object o: property.objectReferenceValue = o; break;
             }
