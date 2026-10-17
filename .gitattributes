@@ -1,0 +1,10 @@
+# Unity binary assets live in Git LFS (docs/m5-body.md). Text assets (scenes, prefabs) stay plain YAML.
+client-unity/**/*.fbx filter=lfs diff=lfs merge=lfs -text
+client-unity/**/*.FBX filter=lfs diff=lfs merge=lfs -text
+client-unity/**/*.png filter=lfs diff=lfs merge=lfs -text
+client-unity/**/*.tga filter=lfs diff=lfs merge=lfs -text
+client-unity/**/*.tif filter=lfs diff=lfs merge=lfs -text
+client-unity/**/*.exr filter=lfs diff=lfs merge=lfs -text
+client-unity/**/*.jpg filter=lfs diff=lfs merge=lfs -text
+client-unity/**/*.wav filter=lfs diff=lfs merge=lfs -text
+client-unity/**/*.unitypackage filter=lfs diff=lfs merge=lfs -text

@@ -29,5 +29,16 @@ client-unity/**/[Tt]emp/
 client-unity/**/[Bb]uild/
 client-unity/**/[Ll]ogs/
 client-unity/**/[Uu]ser[Ss]ettings/
+client-unity/[Oo]bj/
+client-unity/Builds/
+client-unity/*.csproj
+client-unity/*.sln
+client-unity/.vs/
+client-unity/.idea/
+client-unity/Assets/Plugins/Editor/JetBrains*
+*.apk
 
 .DS_Store
+client-unity/*.slnx
+client-unity/.vscode/
+client-unity/.utmp/

@@ -1,0 +1,224 @@
+using System;
+using System.Collections;
+using System.IO;
+using System.Text;
+using LiveKit;
+using LiveKit.Proto;
+using Newtonsoft.Json.Linq;
+using Silverhand.Protocol;
+using Room = LiveKit.Room;
+using RoomOptions = LiveKit.RoomOptions;
+using UnityEngine;
+using UnityEngine.Networking;
+#if UNITY_ANDROID && !UNITY_EDITOR
+using UnityEngine.Android;
+#endif
+
+namespace Silverhand.Net
+{
+    /// <summary>
+    /// The link to her on the Mac. It asks the bot for a session (POST /start {"transport": "livekit"}), joins
+    /// the LiveKit room, sends the microphone up (with echo cancellation against what the headset plays), plays
+    /// her voice from <see cref="voice"/> (on her head, spatialized), and carries the data channel
+    /// (protocol/README.md). If the Mac goes away it keeps retrying.
+    ///
+    /// The Mac's address is <see cref="serverHost"/>, or silverhand.json in the app's files folder, so it can
+    /// change without a rebuild: {"server": "192.168.1.69"}
+    ///   adb push silverhand.json /sdcard/Android/data/com.silverhand.companion/files/
+    /// </summary>
+    public class SilverhandConnection : MonoBehaviour
+    {
+        [SerializeField] string serverHost = "192.168.1.69";
+        [SerializeField] int serverPort = 7860;
+        [Tooltip("Where her voice plays from: an AudioSource on her head.")]
+        [SerializeField] AudioSource voice;
+        [SerializeField] bool echoCancellation = true;
+        [SerializeField] float retrySeconds = 3f;
+
+        public event Action Connected;
+        public event Action Disconnected;
+        public event Action<object> MessageReceived;
+        /// <summary>Her voice started streaming into <see cref="Voice"/>. Anything that reads her audio (lip-sync,
+        /// meters) must be added to that GameObject after this, so it runs after LiveKit's filter.</summary>
+        public event Action<AudioSource> VoiceStreamStarted;
+
+        public bool IsConnected => _room != null && _connected;
+        public AudioSource Voice => voice;
+
+        Room _room;
+        bool _connected;
+        AudioStream _herVoice;
+        MicrophoneSource _mic;
+        GameObject _micObject;
+
+        IEnumerator Start()
+        {
+            LoadOverride();
+            yield return RequestMicrophone();
+            while (true)
+            {
+                yield return Session();
+                yield return new WaitForSeconds(retrySeconds);
+            }
+        }
+
+        /// <summary>Send a client message (protocol/README.md). Poses go lossy; everything else reliable.</summary>
+        public void Send(object message, bool reliable = true)
+        {
+            if (!IsConnected)
+                return;
+            _room.LocalParticipant.PublishData(Encoding.UTF8.GetBytes(Messages.Serialize(message)), reliable: reliable);
+        }
+
+        void LoadOverride()
+        {
+            var path = Path.Combine(Application.persistentDataPath, "silverhand.json");
+            if (!File.Exists(path))
+                return;
+            try
+            {
+                var config = JObject.Parse(File.ReadAllText(path));
+                serverHost = (string)config["server"] ?? serverHost;
+                serverPort = (int?)config["port"] ?? serverPort;
+                Debug.Log($"[Silverhand] server from {path}: {serverHost}:{serverPort}");
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[Silverhand] ignoring {path}: {e.Message}");
+            }
+        }
+
+        IEnumerator RequestMicrophone()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!Permission.HasUserAuthorizedPermission(Permission.Microphone))
+            {
+                Permission.RequestUserPermission(Permission.Microphone);
+                while (!Permission.HasUserAuthorizedPermission(Permission.Microphone))
+                    yield return new WaitForSeconds(0.5f);
+            }
+#endif
+            yield break;
+        }
+
+        IEnumerator Session()
+        {
+            var start = new UnityWebRequest($"http://{serverHost}:{serverPort}/start", "POST")
+            {
+                uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes("{\"transport\": \"livekit\"}")),
+                downloadHandler = new DownloadHandlerBuffer(),
+                timeout = 10,
+            };
+            start.SetRequestHeader("Content-Type", "application/json");
+            yield return start.SendWebRequest();
+            if (start.result != UnityWebRequest.Result.Success)
+            {
+                Debug.LogWarning($"[Silverhand] no session from {serverHost}:{serverPort} ({start.error}). Is `make headset` running?");
+                yield break;
+            }
+            var session = JObject.Parse(start.downloadHandler.text);
+            var url = (string)session["url"];
+            var token = (string)session["token"];
+
+            _room = new Room();
+            _room.TrackSubscribed += OnTrackSubscribed;
+            _room.DataReceived += OnData;
+            _room.Disconnected += _ => _connected = false;
+            var connect = _room.Connect(url, token, new RoomOptions());
+            yield return connect;
+            if (connect.IsError)
+            {
+                Debug.LogWarning($"[Silverhand] couldn't join her room at {url}");
+                _room = null;
+                yield break;
+            }
+            _connected = true;
+            Debug.Log($"[Silverhand] joined her room at {url}");
+            yield return PublishMicrophone();
+            Connected?.Invoke();
+
+            while (_connected)
+                yield return null;
+            Debug.Log("[Silverhand] disconnected from her room");
+            Cleanup();
+            Disconnected?.Invoke();
+        }
+
+        IEnumerator PublishMicrophone()
+        {
+            // As LiveKit's Meet sample does: starting Unity's microphone first makes Microphone.devices available on Android.
+            Microphone.Start(null, true, 10, 44100);
+            if (Microphone.devices.Length == 0)
+            {
+                Debug.LogError("[Silverhand] no microphone");
+                yield break;
+            }
+            _micObject = new GameObject("Microphone");
+            _micObject.transform.SetParent(transform);
+            var processing = new AudioProcessingOptions
+            {
+                EchoCancellation = echoCancellation,  // her voice from the headset speakers must not reach the Mac's VAD
+                NoiseSuppression = true,
+                AutoGainControl = true,
+            };
+            _mic = new MicrophoneSource(Microphone.devices[0], _micObject, processing);
+            var track = LocalAudioTrack.CreateAudioTrack("microphone", _mic, _room);
+            var publish = _room.LocalParticipant.PublishTrack(track, new TrackPublishOptions
+            {
+                AudioEncoding = new AudioEncoding { MaxBitrate = 48000 },
+                Source = TrackSource.SourceMicrophone,
+            });
+            yield return publish;
+            if (publish.IsError)
+            {
+                Debug.LogError("[Silverhand] couldn't publish the microphone");
+                yield break;
+            }
+            _mic.Start();
+            Debug.Log($"[Silverhand] microphone on ({Microphone.devices[0]}; audio processing {(_mic.AudioProcessingEnabled ? "on" : "off")})");
+        }
+
+        void OnTrackSubscribed(IRemoteTrack track, RemoteTrackPublication publication, RemoteParticipant participant)
+        {
+            if (track is not RemoteAudioTrack audio)
+                return;
+            _herVoice?.Dispose();
+            _herVoice = new AudioStream(audio, voice);
+            Debug.Log($"[Silverhand] her voice is playing from {voice.name}");
+            VoiceStreamStarted?.Invoke(voice);
+        }
+
+        void OnData(byte[] data, Participant participant, DataPacketKind kind, string topic)
+        {
+            object message;
+            try
+            {
+                message = Messages.ParseServer(Encoding.UTF8.GetString(data));
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[Silverhand] unreadable message: {e.Message}");
+                return;
+            }
+            if (message != null)
+                MessageReceived?.Invoke(message);
+        }
+
+        void Cleanup()
+        {
+            _herVoice?.Dispose();
+            _herVoice = null;
+            _mic?.Dispose();
+            _mic = null;
+            if (_micObject != null)
+                Destroy(_micObject);
+            _room = null;
+        }
+
+        void OnDestroy()
+        {
+            _room?.Disconnect();
+            Cleanup();
+        }
+    }
+}

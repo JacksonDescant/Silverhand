@@ -1,0 +1,131 @@
+using System;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.XR.Management;
+using UnityEditor.XR.Management.Metadata;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.XR.Management;
+using UnityEngine.XR.OpenXR;
+
+namespace Silverhand.Editor
+{
+    /// <summary>
+    /// Project settings for the Quest 3S build, applied from the terminal (`make quest-setup`) or the
+    /// Silverhand menu. Meta's Project Setup Tool (Meta > Tools > Project Setup Tool > Fix All) covers the rest.
+    /// Safe to run again: it only sets values.
+    /// </summary>
+    public static class ProjectSetup
+    {
+        const string SettingsDir = "Assets/Silverhand/Settings";
+        const string XRDir = "Assets/XR";
+
+        [MenuItem("Silverhand/Configure Project for Quest")]
+        public static void Configure()
+        {
+            Step("Android player settings", Android);
+            Step("URP for Quest", RenderPipeline);
+            Step("OpenXR for Android", XR);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[Silverhand] project configured for Quest");
+        }
+
+        static void Step(string name, Action action)
+        {
+            try
+            {
+                action();
+                Debug.Log($"[Silverhand] {name}: done");
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[Silverhand] {name}: failed, set it by hand (docs/unity-setup.md): {e}");
+            }
+        }
+
+        static void Android()
+        {
+            EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android);
+            EditorUserBuildSettings.androidBuildSubtarget = MobileTextureSubtarget.ASTC;
+            PlayerSettings.companyName = "Silverhand";
+            PlayerSettings.productName = "Silverhand";
+            PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.silverhand.companion");
+            PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
+            PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel32;
+            PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.Vulkan });
+            PlayerSettings.colorSpace = ColorSpace.Linear;
+            PlayerSettings.Android.forceInternetPermission = true;
+            // The Mac's session endpoint (POST /start) is plain http on the home network.
+            PlayerSettings.insecureHttpOption = InsecureHttpOption.AlwaysAllowed;
+        }
+
+        static void RenderPipeline()
+        {
+            Directory.CreateDirectory(SettingsDir);
+            var pipelinePath = $"{SettingsDir}/QuestURP.asset";
+            var pipeline = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(pipelinePath);
+            if (pipeline == null)
+            {
+                var renderer = ScriptableObject.CreateInstance<UniversalRendererData>();
+                AssetDatabase.CreateAsset(renderer, $"{SettingsDir}/QuestRenderer.asset");
+                pipeline = UniversalRenderPipelineAsset.Create(renderer);
+                AssetDatabase.CreateAsset(pipeline, pipelinePath);
+            }
+            // Quest: MSAA instead of post-processing, no HDR, no camera textures. Grounding shadows come later.
+            pipeline.msaaSampleCount = 4;
+            pipeline.supportsHDR = false;
+            pipeline.renderScale = 1f;
+            pipeline.supportsCameraDepthTexture = false;
+            pipeline.supportsCameraOpaqueTexture = false;
+            EditorUtility.SetDirty(pipeline);
+
+            GraphicsSettings.defaultRenderPipeline = pipeline;
+            var current = QualitySettings.GetQualityLevel();
+            for (var i = 0; i < QualitySettings.names.Length; i++)
+            {
+                QualitySettings.SetQualityLevel(i, false);
+                QualitySettings.renderPipeline = pipeline;
+            }
+            QualitySettings.SetQualityLevel(current, false);
+        }
+
+        static void XR()
+        {
+            if (!EditorBuildSettings.TryGetConfigObject(XRGeneralSettings.k_SettingsKey,
+                    out XRGeneralSettingsPerBuildTarget perTarget) || perTarget == null)
+            {
+                Directory.CreateDirectory(XRDir);
+                perTarget = ScriptableObject.CreateInstance<XRGeneralSettingsPerBuildTarget>();
+                AssetDatabase.CreateAsset(perTarget, $"{XRDir}/XRGeneralSettingsPerBuildTarget.asset");
+                EditorBuildSettings.AddConfigObject(XRGeneralSettings.k_SettingsKey, perTarget, true);
+            }
+            if (!perTarget.HasSettingsForBuildTarget(BuildTargetGroup.Android))
+                perTarget.CreateDefaultSettingsForBuildTarget(BuildTargetGroup.Android);
+            if (!perTarget.HasManagerSettingsForBuildTarget(BuildTargetGroup.Android))
+                perTarget.CreateDefaultManagerSettingsForBuildTarget(BuildTargetGroup.Android);
+            var settings = perTarget.SettingsForBuildTarget(BuildTargetGroup.Android);
+            settings.InitManagerOnStart = true;
+            XRPackageMetadataStore.AssignLoader(settings.Manager, "UnityEngine.XR.OpenXR.OpenXRLoader", BuildTargetGroup.Android);
+            EditorUtility.SetDirty(settings);
+
+            UnityEditor.XR.OpenXR.Features.FeatureHelpers.RefreshFeatures(BuildTargetGroup.Android);
+            var openxr = OpenXRSettings.GetSettingsForBuildTargetGroup(BuildTargetGroup.Android);
+            openxr.renderMode = OpenXRSettings.RenderMode.SinglePassInstanced;  // Multiview on Quest
+            // Unity's Meta Quest Support, Meta's own Meta XR feature, and Touch controllers.
+            string[] wanted = { "MetaQuestFeature", "MetaXRFeature", "OculusTouchControllerProfile" };
+            foreach (var feature in openxr.GetFeatures())
+            {
+                var type = feature.GetType().Name;
+                if (wanted.Contains(type))
+                    feature.enabled = true;
+                Debug.Log($"[Silverhand] OpenXR feature {type} ({feature.name}): {(feature.enabled ? "on" : "off")}");
+            }
+            EditorUtility.SetDirty(openxr);
+        }
+    }
+}

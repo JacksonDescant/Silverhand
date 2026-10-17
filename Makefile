@@ -1,10 +1,15 @@
-.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp bench persona-check test check
+.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp quest-setup quest-scene quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
 export HF_HOME := $(CURDIR)/models/.hf-home
 export UV_PYTHON_INSTALL_DIR := $(CURDIR)/.uv/python
 # This Mac's address on the LAN (the default route's interface): what the headset dials. Same as server/voice/bot.py.
+# The Unity editor the client project was made with (client-unity/ProjectSettings/ProjectVersion.txt).
+UNITY_VERSION = $(shell sed -n 's/^m_EditorVersion: //p' client-unity/ProjectSettings/ProjectVersion.txt 2>/dev/null)
+UNITY = /Applications/Unity/Hub/Editor/$(UNITY_VERSION)/Unity.app/Contents/MacOS/Unity
+UNITY_BATCH = $(UNITY) -batchmode -nographics -projectPath client-unity -quit -logFile -
+QUEST_APP = com.silverhand.companion
 LAN_IP = $(shell python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
 
 setup:  ## install Python 3.12 + all server dependencies into .venv
@@ -39,6 +44,24 @@ body-smoke:  ## fake headset over LiveKit: room + poses + recorded speech in; ch
 
 csharp:  ## regenerate the Unity client's protocol classes from server/protocol/messages.py
 	uv run python -m scripts.gen_csharp
+
+quest-setup:  ## apply the Quest project settings to client-unity/ (close the Unity Editor first)
+	$(UNITY_BATCH) -executeMethod Silverhand.Editor.ProjectSetup.Configure
+
+quest-scene:  ## (re)build the main scene and run Meta's setup fixes, with this Mac's LAN IP baked in (close the Editor first)
+	SILVERHAND_SERVER=$(LAN_IP) $(UNITY_BATCH) -executeMethod Silverhand.Editor.SceneBuilder.Create
+
+quest-build:  ## build client-unity/Builds/silverhand.apk (close the Unity Editor first; SILVERHAND_DEV=1 for a dev build)
+	$(UNITY_BATCH) -executeMethod Silverhand.Editor.Build.Quest
+
+quest-install:  ## install the APK on the headset over USB
+	adb install -r client-unity/Builds/silverhand.apk
+
+quest-run:  ## start the app on the headset
+	adb shell am start -n $(QUEST_APP)/com.unity3d.player.UnityPlayerGameActivity
+
+quest-logs:  ## the app's Unity logs from the headset
+	adb logcat -s Unity:V LiveKit:V AndroidRuntime:E
 
 voice-smoke:  ## scripted voice test: recorded user speech in; her replies timed, checked for stalls, transcribed back
 	uv run python -m scripts.voice_smoke
