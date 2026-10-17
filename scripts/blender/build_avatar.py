@@ -33,6 +33,7 @@ SRC = ROOT / "client-unity" / "Imports" / "MetaHuman"
 OUT_DIR = ROOT / "client-unity" / "Assets" / "Silverhand" / "Avatar" / "Her"
 CHECK_DIR = SRC / "Baked"
 LOD = "LOD1"
+UV_NAME = "DiffuseUV"  # the face's and body's texture coordinates; everything joined into her uses this channel
 HAIR = ["Hair_S_Updo_CardsMesh_Group0_LOD3", "Hair_S_Updo_CardsMesh_Group1_LOD3"]
 BROWS = ["Eyebrows_M_SlightArch_CardsMesh_Group0_LOD3"]
 # DNA (cm; x left, y up, z forward) -> Blender world (m): blender = R @ dna * 0.01 + origin
@@ -265,6 +266,14 @@ def attach_cards(paths, armature, origin, material):
             # groom space is her character space (feet at the origin), so it goes where the rig's origin is
             o.matrix_world = Matrix.Translation(Vector(origin.tolist())) @ o.matrix_world
             flatten([o])
+            # Joining merges UV channels by name: the cards keep theirs in "UVmap_0", the face in "DiffuseUV".
+            # Unmatched, the cards' coordinates landed as zeros in the channel Unity reads, every texel sampled
+            # the atlas's transparent corner, and her hair was clipped away entirely (first MetaHuman session).
+            uv = o.data.uv_layers
+            primary = uv[0]
+            for extra in list(uv)[1:]:
+                uv.remove(extra)
+            primary.name = UV_NAME
             o.data.materials.clear()
             o.data.materials.append(material)
             group = o.vertex_groups.new(name="head")
@@ -388,8 +397,22 @@ def main():
     bpy.ops.object.select_all(action="DESELECT")
     for o in (face, body, clothes, *hair, *brows):
         o.select_set(True)
+    for o in (face, body, clothes):  # one UV channel each, all named alike, so the join lines them up
+        for extra in list(o.data.uv_layers)[1:]:
+            o.data.uv_layers.remove(extra)
+        o.data.uv_layers[0].name = UV_NAME
     bpy.context.view_layer.objects.active = face
     bpy.ops.object.join()
+    uv = np.zeros(len(face.data.loops) * 2)
+    face.data.uv_layers[UV_NAME].data.foreach_get("uv", uv)
+    uv = uv.reshape(-1, 2)
+    for name in ("Hair", "Brows"):
+        index = [m.name for m in face.data.materials].index(name)
+        loops = [li for p in face.data.polygons if p.material_index == index for li in p.loop_indices]
+        spread = np.ptp(uv[loops], axis=0)
+        log(f"{name} UVs span {spread.round(2)}")
+        if spread.max() < 0.1:
+            raise SystemExit(f"{name} lost its UVs in the join")
     her = face
     her.name = her.data.name = "Her"
     skeleton.name = "Skeleton"

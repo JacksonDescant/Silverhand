@@ -81,10 +81,16 @@ body:                                # her body on the headset (docs/m5-body.md)
   gaze:
     think_away_chance: 0.6           # she looks up and away while working out what to say...
     think_away_secs: 1.2             # ...and back when she starts speaking
-    listen_aversion_every_secs: [6, 14]   # brief look-aways while they talk (constant eye contact reads as staring)
-    listen_aversion_secs: 0.8
-    lull_glance_every_secs: [6, 15]  # in a lull she glances at things in the room, or back at them
-    lull_glance_secs: [2, 4]
+    # Constant eye contact read as staring in the headset (2026-10-17). People hold ~60-70% while listening, less
+    # while talking, and look elsewhere most of a quiet moment.
+    listen_aversion_every_secs: [4, 8]    # brief look-aways while they talk
+    listen_aversion_secs: [0.8, 1.6]
+    speak_aversion_every_secs: [2, 4.5]   # while she talks she looks away more, often up as a thought starts
+    speak_aversion_secs: [0.8, 1.8]
+    after_speaking_secs: [1.2, 2.5]       # holds their eyes briefly when she finishes, handing over the turn
+    lull_glance_secs: [2, 4]              # in a lull every look is timed: at them, at things, or resting
+    lull_user_share: 0.3
+    lull_rest_share: 0.3
   nod:
     pause_secs: 0.35                 # they pause mid-turn this long: maybe a nod
     chance: 0.5

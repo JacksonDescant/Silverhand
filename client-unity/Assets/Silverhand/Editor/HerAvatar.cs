@@ -90,6 +90,11 @@ namespace Silverhand.Editor
                     || name.EndsWith("_MetallicSmoothness") ? TextureImporterAlphaSource.FromInput : TextureImporterAlphaSource.None;
                 importer.alphaIsTransparency = false;
                 importer.mipmapEnabled = true;
+                // Alpha-clipped strands (hair, brows, lashes): smaller mips average thin strands into near-transparency
+                // and the clip then erases them; preserving coverage keeps the same share of texels above the cutoff.
+                var cutoff = Parts.Values.FirstOrDefault(p => p.BaseMap == name).Cutoff;
+                importer.mipMapsPreserveCoverage = cutoff > 0f;
+                importer.alphaTestReferenceValue = cutoff > 0f ? cutoff : 0.5f;
                 importer.maxTextureSize = 2048;
                 importer.SetPlatformTextureSettings(new TextureImporterPlatformSettings
                 {

@@ -267,3 +267,37 @@ def test_her_repeated_gestures_are_dropped():
         asyncio.run(bridge._tag(TagCueFrame(event=Body("gesture", "shrug"), offset=0)))
     asyncio.run(bridge._tag(TagCueFrame(event=Body("gesture", "nod"), offset=0)))
     assert [f.message["name"] for f in pushed] == ["shrug", "nod"]
+
+
+def eye_contact(phase_events, seconds=120.0, seed=3) -> float:
+    """Share of time her gaze is on them, as the headset would play the director's intents (a timed glance
+    returns to them when it ends)."""
+    world = room_world()
+    rec = Recorder(world, seed=seed)
+    d = rec.director
+    phase_events(d, 0.0)
+    on_user, t, step = 0.0, 0.0, 0.2
+    current, until = "user", float("inf")
+    seen = 0
+    while t < seconds:
+        d.tick(t)
+        for intent in rec.sent[seen:]:
+            if intent.layer == "gaze":
+                current = intent.target.kind
+                until = t + intent.duration if intent.duration else float("inf")
+        seen = len(rec.sent)
+        if t >= until:
+            current, until = "user", float("inf")
+        on_user += step if current == "user" else 0.0
+        t += step
+    return on_user / seconds
+
+
+def test_eye_contact_is_human_not_a_stare():
+    listening = eye_contact(lambda d, t: d.user_started(t))
+    speaking = eye_contact(lambda d, t: d.bot_started(t))
+    lull = eye_contact(lambda d, t: (d.bot_started(t), d.bot_stopped(t)))
+    assert 0.6 <= listening <= 0.9, listening
+    assert 0.4 <= speaking <= 0.75, speaking
+    assert lull <= 0.5, lull
+    assert speaking < listening

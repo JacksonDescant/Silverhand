@@ -2,8 +2,9 @@
 
 The brain moves her with tags (`<move=sit_on:couch_1>`); everything else comes from here, driven by the flow of
 the conversation and where everyone is:
-- gaze: on them while they talk, with brief look-aways; away while she works out what to say, back when she
-  speaks; in a lull, glances at things in the room;
+- gaze: on them most of the time while they talk, less while she talks (she looks away as a thought starts),
+  away while she works out what to say; in a lull mostly elsewhere: things in the room, a resting spot, now and
+  then them;
 - nods at their mid-turn pauses, rate-limited;
 - placement: keeps a comfortable distance; in a lull, drifts out of the middle of their view; after a long lull,
   sits down if there's a seat nearby.
@@ -43,7 +44,6 @@ class BodyDirector:
         self._pause_at: float | None = None  # their voice stopped mid-turn
         self._last_nod = -math.inf
         self._next_aversion = math.inf
-        self._next_glance = 0.0
         self._gaze_until = 0.0  # a timed glance is under way
         self._gaze_on_user = False  # the last gaze sent was "at them, until replaced"
         self._brain_gaze_until = 0.0
@@ -78,12 +78,15 @@ class BodyDirector:
 
     def bot_started(self, now: float) -> None:
         self._set_phase("speaking", now)
+        self._next_aversion = now + _span(self._rng, self._cfg["gaze"]["speak_aversion_every_secs"])
         self._look_at_user("she started speaking", now)
 
     def bot_stopped(self, now: float) -> None:
         if self.phase == "speaking":
             self._set_phase("idle", now)
-            self._next_glance = now + _span(self._rng, self._cfg["gaze"]["lull_glance_every_secs"])
+            # she holds their eyes for a moment after finishing, as if handing them the turn
+            self._glance(Target(kind="user"), _span(self._rng, self._cfg["gaze"]["after_speaking_secs"]),
+                         "handing them the turn", now)
 
     def brain_intent(self, intent: Intent, now: float) -> None:
         """One of her own tags went to the body: don't override it."""
@@ -131,24 +134,49 @@ class BodyDirector:
                        "their mid-turn pause", now)
 
     def _gaze(self, now: float) -> None:
+        """Eye contact the way people do it: ~60-70% while listening, less while talking (speakers look away as a
+        thought starts), and in a quiet moment mostly resting elsewhere with the odd glance at them. Constant eye
+        contact read as staring in the headset (first MetaHuman session)."""
         if now < self._brain_gaze_until or now < self._gaze_until:
             return
         gaze = self._cfg["gaze"]
-        if self.phase == "listening" and now >= self._next_aversion:
-            self._next_aversion = now + _span(self._rng, gaze["listen_aversion_every_secs"])
-            if point := self._aside_point(up=False):
-                self._glance(Target(kind="point", point=point), gaze["listen_aversion_secs"], "brief look-away", now)
-        elif self.phase == "idle" and now >= self._next_glance:
-            self._next_glance = now + _span(self._rng, gaze["lull_glance_every_secs"])
-            things = [a for a in self.world.anchors.values() if a.label not in STRUCTURAL]
-            if things and self._rng.random() < 0.7:
-                anchor = self._rng.choice(things)
-                self._glance(Target(kind="anchor", anchor=anchor.id), _span(self._rng, gaze["lull_glance_secs"]),
-                             "glancing around in a lull", now)
-            else:
-                self._look_at_user("looking back at them in a lull", now)
+        if self.phase in ("listening", "speaking") and now >= self._next_aversion:
+            key = "listen" if self.phase == "listening" else "speak"
+            self._next_aversion = now + _span(self._rng, gaze[f"{key}_aversion_every_secs"])
+            if point := self._aside_point(up=self.phase == "speaking" and self._rng.random() < 0.5):
+                self._glance(Target(kind="point", point=point), _span(self._rng, gaze[f"{key}_aversion_secs"]),
+                             f"looking away while {self.phase}", now)
+        elif self.phase == "idle":
+            self._lull_gaze(now)
         elif not self._gaze_on_user and now >= self._gaze_until:
-            self._look_at_user("glance over", now)
+            self._look_at_user("back to them", now)
+
+    def _lull_gaze(self, now: float) -> None:
+        """In a lull every look is timed, including the ones at them: a glance at them, at something in the room,
+        or a soft rest point in front of her."""
+        gaze = self._cfg["gaze"]
+        seconds = _span(self._rng, gaze["lull_glance_secs"])
+        roll = self._rng.random()
+        things = [a for a in self.world.anchors.values() if a.label not in STRUCTURAL]
+        if roll < gaze["lull_user_share"]:
+            self._glance(Target(kind="user"), seconds, "glancing at them in a lull", now)
+        elif things and roll < 1 - gaze["lull_rest_share"]:
+            anchor = self._rng.choice(things)
+            self._glance(Target(kind="anchor", anchor=anchor.id), seconds, "glancing around in a lull", now)
+        elif point := self._rest_point():
+            self._glance(Target(kind="point", point=point), seconds * 1.5, "resting her eyes in a lull", now)
+        else:
+            self._glance(Target(kind="user"), seconds, "glancing at them in a lull", now)
+
+    def _rest_point(self) -> Vec3 | None:
+        """A soft, unfocused spot: about two metres ahead of her, a little below eye level, slightly to one side."""
+        body = self.world.body
+        if body is None:
+            return None
+        yaw = math.radians(body.yaw + self._rng.uniform(-30, 30))
+        p = body.position
+        return Vec3(x=round(p.x + 2 * math.sin(yaw), 2), y=round(self._rng.uniform(0.6, 1.1), 2),
+                    z=round(p.z + 2 * math.cos(yaw), 2))
 
     def _placement(self, now: float) -> None:
         world, place = self.world, self._cfg["placement"]

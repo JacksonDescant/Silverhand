@@ -437,7 +437,8 @@ namespace Silverhand.Body
             if (_talkingLayer < 0)
                 return;
             var level = _meter != null ? _meter.Level : 0f;
-            var target = level > 0.015f && _posture != BodyStatePosture.Walking ? 0.6f : 0f;
+            // Mixamo's talking clips are big, presenter-style arm waving: only a hint of them (0.6 was too much).
+            var target = level > 0.015f && _posture != BodyStatePosture.Walking ? 0.25f : 0f;
             _talkWeight = Mathf.MoveTowards(_talkWeight, target, Time.deltaTime * (target > _talkWeight ? 3f : 1.2f));
             _anim.SetLayerWeight(_talkingLayer, _talkWeight);
             // Talking clip 2 is the seated one (Editor/BodyAnimation.cs): her upper body talks the way she's sitting.
@@ -460,12 +461,34 @@ namespace Silverhand.Body
 
         void OnAnimatorIK(int layerIndex)
         {
+            // The head follows the gaze slowly and only partly; the eyes do the rest. A head locked on the user
+            // read as staring (first MetaHuman session).
             var goal = GazeGoal();
-            _gazePoint = Vector3.SmoothDamp(_gazePoint, goal, ref _gazeVelocity, 0.22f);
+            _gazePoint = Vector3.SmoothDamp(_gazePoint, goal, ref _gazeVelocity, 0.35f);
             var eyes = _anim.GetBoneTransform(HumanBodyBones.Head);
             var behind = eyes != null && Vector3.Angle(transform.forward, Vector3.ProjectOnPlane(_gazePoint - eyes.position, Vector3.up)) > 110f;
-            _anim.SetLookAtWeight(behind ? 0.3f : 1f, 0.15f, 0.7f, 1f, 0.55f);
-            _anim.SetLookAtPosition(_gazePoint);
+            _anim.SetLookAtWeight(behind ? 0.3f : 1f, 0.08f, 0.45f, 1f, 0.6f);
+            _anim.SetLookAtPosition(_gazePoint + Saccade());
+        }
+
+        Vector3 _saccade;
+        float _nextSaccade;
+
+        /// <summary>Small, quick eye jumps over their face (eyes, then the other eye, now and then the mouth) while
+        /// she looks at them: eyes that never move look dead.</summary>
+        Vector3 Saccade()
+        {
+            var onUser = _gaze == null || Time.time > _gazeUntil || _gaze.Target?.Kind == TargetKind.User;
+            if (!onUser)
+                return Vector3.zero;
+            if (Time.time >= _nextSaccade)
+            {
+                _nextSaccade = Time.time + Random.Range(0.35f, 1.4f);
+                var right = User.right * Random.Range(-0.035f, 0.035f);
+                var down = Random.value < 0.2f ? -User.up * 0.07f : User.up * Random.Range(-0.015f, 0.015f);  // their mouth
+                _saccade = right + down;
+            }
+            return _saccade;
         }
 
         Vector3 GazeGoal()
