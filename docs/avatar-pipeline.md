@@ -40,7 +40,8 @@ From the Content Browser, right-click each skeletal mesh → Asset Actions → E
 - the textures (base colour, normal, roughness/specular, cavity) of the UE Optimized build;
 - the DCC Export folder (head/body `.dna`, textures, JSON).
 
-Put everything in `~/SilverhandAvatarExport/` (outside the repo) and tell Claude.
+Put everything in `client-unity/Imports/MetaHuman/` in the repo (git-ignored, like the Mixamo downloads) and tell
+Claude. The Unreal project itself stays outside the repo.
 
 ## 3. Bake her face (Claude, scripted)
 
