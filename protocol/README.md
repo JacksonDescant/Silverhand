@@ -56,7 +56,50 @@ Fields are sent **only when they change** (`ChangedContext`). The time is sent a
 
 Some fields are per-turn rather than persistent, and are sent only on the turn they apply to. For example, `hearing: their last words were hard to make out…` is added when MiniCPM-o's transcript confidence is under `senses.hearing.unclear_below`, so she can say "sorry, what?" (see `server/voice/hearing.py`, `UNCLEAR_MARKER`). Likewise, `their voice: sounds down, quieter than usual` is added when their tone of voice stood out against their own usual (`server/voice/tone.py`; at most two notes). Sounds they made are written inline in their message instead, the way a transcriber would: `(laughing) no way`, `(sighing)`, `(crying)`.
 
-History keeps each message exactly as it was sent, context included. Each prompt therefore extends the previous one exactly, which is what lets the MLX prefix cache reuse work on sliding-window models like Gemma 4. Later fields are memories (M4), room anchors (M5), and what the camera sees (M6).
+History keeps each message exactly as it was sent, context included. Each prompt therefore extends the previous one exactly, which is what lets the MLX prefix cache reuse work on sliding-window models like Gemma 4. Later fields are memories (M4) and what the camera sees (M6). The body fields (`room`, `you`, `them`) are below.
 
 ## Data channel (client ↔ server)
-To be defined in M5, after the M4.5 transport spike.
+
+JSON objects over the transport's data channel (LiveKit data packets for the headset). Every message has a `type`.
+The pydantic models in `server/protocol/messages.py` are the source of truth; the Unity client's C# classes
+(`client-unity/Assets/Silverhand/Scripts/Protocol/Messages.g.cs`) are generated from them by
+`uv run python -m scripts.gen_csharp`, and `make test` fails if that file is stale. Protocol version: 1.
+
+**Coordinates:** the client's world space. Metres, Y up, Unity's left-handed axes, origin on the room floor. Yaw is
+degrees around Y, 0 = facing +Z. Fields left empty are omitted rather than sent as `null`.
+
+### Client → server
+
+| Type | When | Fields |
+|---|---|---|
+| `hello` | on connect | `client`, `version`, `avatar_height` (m) |
+| `pose` | ~15 Hz, lossy | `head_position` (Vec3), `head_rotation` (Quat), `t` (client seconds) |
+| `room` | when the headset's scene loads, and on change | `anchors`: `id` (e.g. `couch_1`), `label` (MRUK label, lowercased), `center`, `size`, `yaw`, `seats` (`position`, `yaw`) |
+| `body_state` | ~5 Hz and on posture change | `position`, `yaw`, `posture` (standing, walking, sitting, leaning), `anchor` (what she sits on or leans against) |
+| `intent_status` | as an intent progresses | `id`, `status` (started, arrived, done, failed, interrupted), `reason` |
+
+Anchor ids are what the brain uses in `<move=sit_on:couch_1>` and `<look=couch_1>`, so the client keeps them stable
+for the whole session (label plus index, in a deterministic order).
+
+### Server → client
+
+| Type | Fields |
+|---|---|
+| `intent` | `id`, `layer`, `action`, `target` (`kind`: user, anchor, point; `anchor` or `point`), `name` (gesture), `speed` (slow, normal, brisk), `duration` (s; 0 = until replaced), `source` (brain, director) |
+| `emotion` | `name`, `intensity` (0–1). Applies until the next one. |
+| `speaking_state` | `state`: started, stopped, interrupted |
+
+**Layers.** Each action belongs to one layer, and a new intent replaces the current one **on its layer only**, so a
+glance never cancels a walk:
+
+| Layer | Actions |
+|---|---|
+| locomotion | `walk_to`, `sit_on`, `lean_on`, `stand`, `turn_to`, `idle` |
+| gaze | `look_at` (with `duration` > 0 it's a glance; then her gaze returns to the user) |
+| gesture | `gesture` (`name`: shrug, nod, shake_head, wave, point…) |
+
+The client can't always do what it's asked (no path, no seat): it reports `failed` with a reason and stays put.
+
+**Timing.** Intents and emotions that come from tags in her reply are sent between her audio frames at the point
+where she wrote the tag (char-proportional within each spoken chunk; `server/voice/speech.py`), so a shrug lands on
+the word. Director intents (gaze, nods, placement) go out immediately.

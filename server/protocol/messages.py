@@ -1,0 +1,165 @@
+"""Data-channel messages between the server and the headset client. The spec is protocol/README.md.
+
+Every message is one JSON object with a `type` field. The C# classes the Unity client uses are generated from
+these models by scripts/gen_csharp.py, so keep field types simple: str, float, int, bool, Literal, nested models,
+lists of models, and optionals.
+
+Coordinates are the client's world space: metres, Y up, Unity's left-handed axes, the origin on the room floor.
+Yaw is in degrees around Y, 0 = facing +Z.
+"""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, TypeAdapter
+
+PROTOCOL_VERSION = 1
+
+
+class Vec3(BaseModel):
+    x: float
+    y: float
+    z: float
+
+
+class Quat(BaseModel):
+    x: float
+    y: float
+    z: float
+    w: float
+
+
+class Seat(BaseModel):
+    """Where someone sitting on an anchor sits (MRUK seat poses): the seat point and the direction they face."""
+
+    position: Vec3
+    yaw: float
+
+
+class Anchor(BaseModel):
+    """A labelled thing in the room, from the headset's Space Setup."""
+
+    id: str = Field(description="stable for the session: the label plus an index, e.g. couch_1")
+    label: str = Field(description="MRUK semantic label, lowercased: couch, table, chair, bed, wall_face, door_frame…")
+    center: Vec3
+    size: Vec3 = Field(description="bounding box, metres")
+    yaw: float
+    seats: list[Seat] = []
+
+
+# Client -> server
+
+
+class Hello(BaseModel):
+    type: Literal["hello"] = "hello"
+    client: str
+    version: int = PROTOCOL_VERSION
+    avatar_height: float = Field(description="her standing height, metres")
+
+
+class HeadPose(BaseModel):
+    """The user's head, ~15 Hz. Sent lossy: a dropped pose is replaced by the next one.
+    (Not named Pose: UnityEngine.Pose would clash on the client.)"""
+
+    type: Literal["pose"] = "pose"
+    head_position: Vec3
+    head_rotation: Quat
+    t: float = Field(description="client clock, seconds")
+
+
+class Room(BaseModel):
+    """Everything labelled in the room, sent once the headset's scene loads and again whenever it changes."""
+
+    type: Literal["room"] = "room"
+    anchors: list[Anchor]
+
+
+class BodyState(BaseModel):
+    """Where her body is and what it's doing, ~5 Hz and on every posture change."""
+
+    type: Literal["body_state"] = "body_state"
+    position: Vec3
+    yaw: float
+    posture: Literal["standing", "walking", "sitting", "leaning"]
+    anchor: str | None = Field(default=None, description="what she's sitting on or leaning against")
+
+
+class IntentStatus(BaseModel):
+    type: Literal["intent_status"] = "intent_status"
+    id: str
+    status: Literal["started", "arrived", "done", "failed", "interrupted"]
+    reason: str = ""
+
+
+# Server -> client
+
+
+class Target(BaseModel):
+    kind: Literal["user", "anchor", "point"]
+    anchor: str | None = None
+    point: Vec3 | None = None
+
+
+INTENT_LAYERS = ("locomotion", "gaze", "gesture")
+LAYER_OF_ACTION = {
+    "walk_to": "locomotion", "sit_on": "locomotion", "lean_on": "locomotion", "stand": "locomotion",
+    "turn_to": "locomotion", "idle": "locomotion",
+    "look_at": "gaze",
+    "gesture": "gesture",
+}
+
+
+class Intent(BaseModel):
+    """Something for her body to do. A new intent replaces the current one on its layer only, so a glance never
+    cancels a walk. The client reports progress with IntentStatus."""
+
+    type: Literal["intent"] = "intent"
+    id: str
+    layer: Literal["locomotion", "gaze", "gesture"]
+    action: Literal["walk_to", "sit_on", "lean_on", "stand", "turn_to", "idle", "look_at", "gesture"]
+    target: Target | None = None
+    name: str = Field(default="", description="gesture name: shrug, nod, shake_head, wave, point…")
+    speed: Literal["slow", "normal", "brisk"] = "normal"
+    duration: float = Field(default=0.0, description="seconds before a gaze or gesture lets go; 0 = until replaced")
+    source: Literal["brain", "director"]
+
+
+class Emotion(BaseModel):
+    """How she feels, for her face. Applies until the next one."""
+
+    type: Literal["emotion"] = "emotion"
+    name: str
+    intensity: float = 1.0
+
+
+class SpeakingState(BaseModel):
+    """Brackets her voice, so the client can run speech gestures and knows when she was cut off."""
+
+    type: Literal["speaking_state"] = "speaking_state"
+    state: Literal["started", "stopped", "interrupted"]
+
+
+ClientMessage = Annotated[Hello | HeadPose | Room | BodyState | IntentStatus, Field(discriminator="type")]
+ServerMessage = Annotated[Intent | Emotion | SpeakingState, Field(discriminator="type")]
+CLIENT_MESSAGES: tuple[type[BaseModel], ...] = (Hello, HeadPose, Room, BodyState, IntentStatus)
+SERVER_MESSAGES: tuple[type[BaseModel], ...] = (Intent, Emotion, SpeakingState)
+
+_client = TypeAdapter(ClientMessage)
+_server = TypeAdapter(ServerMessage)
+
+
+def parse_client(message: dict | str | bytes) -> BaseModel:
+    """A message from the headset. Raises pydantic.ValidationError for anything malformed or unknown."""
+    if isinstance(message, dict):
+        return _client.validate_python(message)
+    return _client.validate_json(message)
+
+
+def parse_server(message: dict | str | bytes) -> BaseModel:
+    if isinstance(message, dict):
+        return _server.validate_python(message)
+    return _server.validate_json(message)
+
+
+def to_wire(message: BaseModel) -> dict:
+    """The JSON object to send. Fields left at None are omitted, so the C# side sees them as null."""
+    return message.model_dump(mode="json", exclude_none=True)
