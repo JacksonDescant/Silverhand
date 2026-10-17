@@ -74,8 +74,11 @@ namespace Silverhand.Editor
 
             // Her body and her voice.
             var controller = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(BodyAnimation.ControllerPath);
-            var model = AssetDatabase.LoadAssetAtPath<GameObject>(BodyAnimation.AvatarModel);
+            // Her MetaHuman once `make quest-her` has imported it; Mixamo's Y Bot before that.
+            var metaHuman = HerAvatar.Present && AssetDatabase.LoadAssetAtPath<GameObject>(HerAvatar.Model) != null;
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(metaHuman ? HerAvatar.Model : BodyAnimation.AvatarModel);
             var humanoid = controller != null && model != null;
+            var height = HerHeight;
             GameObject her;
             AudioSource voice;
             var scale = 1f;
@@ -83,10 +86,12 @@ namespace Silverhand.Editor
             {
                 her = (GameObject)PrefabUtility.InstantiatePrefab(model);
                 her.name = "Her";
-                // The stand-in is ~1.8 m; she's 1.68 m (RoomReporter's avatar height).
-                var height = her.GetComponentsInChildren<SkinnedMeshRenderer>()
+                var modelHeight = her.GetComponentsInChildren<SkinnedMeshRenderer>()
                     .Select(r => r.bounds).Aggregate((a, b) => { a.Encapsulate(b); return a; }).size.y;
-                scale = height > 0.5f ? HerHeight / height : 1f;
+                if (metaHuman)
+                    height = modelHeight;  // her own proportions (includes her hair)
+                else  // the stand-in (~1.8 m) is scaled to her height
+                    scale = modelHeight > 0.5f ? HerHeight / modelHeight : 1f;
                 her.transform.localScale = Vector3.one * scale;
                 var animator = her.GetComponent<Animator>();
                 animator.runtimeAnimatorController = controller;
@@ -94,21 +99,23 @@ namespace Silverhand.Editor
                 animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                 var agent = her.AddComponent<NavMeshAgent>();
                 agent.radius = 0.22f / scale;  // the agent's size scales with her transform
-                agent.height = HerHeight / scale;
+                agent.height = height / scale;
                 agent.speed = 0.8f;
                 agent.angularSpeed = 0f;  // HumanoidBody turns her
                 agent.acceleration = 3f;
                 agent.stoppingDistance = 0.05f;
                 agent.obstacleAvoidanceType = ObstacleAvoidanceType.LowQualityObstacleAvoidance;
                 navigation.Agents = new List<NavMeshAgent> { agent };
-                // URP materials of our own: Mixamo's embedded ones may not convert and would render pink.
-                foreach (var renderer in her.GetComponentsInChildren<SkinnedMeshRenderer>())
-                    renderer.sharedMaterial = renderer.name.Contains("Joint")
-                        ? LitMaterial("StandInJoints", new Color(0.18f, 0.19f, 0.22f), 0.5f)
-                        : LitMaterial("StandInSurface", new Color(0.82f, 0.84f, 0.88f), 0.35f);
+                // URP materials of our own for the stand-in: Mixamo's embedded ones may not convert and render pink.
+                // Her MetaHuman brings its own (HerAvatar).
+                if (!metaHuman)
+                    foreach (var renderer in her.GetComponentsInChildren<SkinnedMeshRenderer>())
+                        renderer.sharedMaterial = renderer.name.Contains("Joint")
+                            ? LitMaterial("StandInJoints", new Color(0.18f, 0.19f, 0.22f), 0.5f)
+                            : LitMaterial("StandInSurface", new Color(0.82f, 0.84f, 0.88f), 0.35f);
                 var mouth = new GameObject("Voice").transform;
                 mouth.SetParent(animator.GetBoneTransform(HumanBodyBones.Head), false);
-                mouth.localPosition = new Vector3(0f, 0.06f, 0.08f);
+                mouth.localPosition = metaHuman ? Vector3.zero : new Vector3(0f, 0.06f, 0.08f);
                 voice = mouth.gameObject.AddComponent<AudioSource>();
             }
             else
@@ -134,6 +141,7 @@ namespace Silverhand.Editor
                 Set(connection, "serverHost", server);
             var room = silverhand.AddComponent<RoomReporter>();
             Set(room, "connection", connection);
+            Set(room, "avatarHeight", height);
             var pose = silverhand.AddComponent<PoseReporter>();
             Set(pose, "connection", connection);
             Set(pose, "head", centerEye.transform);
@@ -147,6 +155,13 @@ namespace Silverhand.Editor
                 Set(body, "room", room);
                 Set(body, "navigation", navigation);
                 Set(body, "head", centerEye.transform);
+                var face = her.GetComponentsInChildren<SkinnedMeshRenderer>().FirstOrDefault(r => r.sharedMesh.blendShapeCount > 0);
+                if (face != null)
+                {
+                    var driver = her.AddComponent<FaceDriver>();
+                    Set(driver, "connection", connection);
+                    Set(driver, "face", face);
+                }
             }
             else
             {
@@ -161,7 +176,7 @@ namespace Silverhand.Editor
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
             FixAll();
             AssetDatabase.SaveAssets();
-            Debug.Log($"[Silverhand] scene built: {ScenePath} with {(humanoid ? "her humanoid body" : "the placeholder orb")} " +
+            Debug.Log($"[Silverhand] scene built: {ScenePath} with {(metaHuman ? "her MetaHuman body" : humanoid ? "the Y Bot stand-in" : "the placeholder orb")} ({height:F2} m) " +
                       $"(server {server ?? "from the component default"})");
         }
 

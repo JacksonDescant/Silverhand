@@ -1,4 +1,4 @@
-.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -53,6 +53,12 @@ quest-scene:  ## (re)build the main scene and run Meta's setup fixes, with this 
 
 quest-animations:  ## import the Mixamo downloads in client-unity/Imports/Mixamo (docs/animations.md) and build her animator; then make quest-scene
 	$(UNITY_BATCH) -executeMethod Silverhand.Editor.BodyAnimation.ImportAndBuild
+
+quest-her:  ## bake + assemble her MetaHuman (docs/avatar-pipeline.md) and import it into Unity; then make quest-scene
+	uv run python -m scripts.avatar.bake_face
+	blender -b --factory-startup -P scripts/blender/build_avatar.py
+	uv run python -m scripts.avatar.prepare_textures
+	$(UNITY_BATCH) -executeMethod Silverhand.Editor.HerAvatar.Import
 
 quest-build:  ## build client-unity/Builds/silverhand.apk (close the Unity Editor first; SILVERHAND_DEV=1 for a dev build)
 	$(UNITY_BATCH) -executeMethod Silverhand.Editor.Build.Quest
