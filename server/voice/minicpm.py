@@ -37,6 +37,9 @@ CLONE_VOICE = (  # mlx-vlm's voice-cloning system prompt; <audio> is the referen
     "Clone the voice in the provided audio prompt.\n<audio>\nAs an assistant, you will speak using this voice style."
 )
 SPECIAL = re.compile(r"<\|[a-z_]+\|>|<unk>")
+# On live mic audio, MiniCPM often follows the transcript with the scoring line from its ASR training data, e.g.
+# `|||{"wer": 0.0, "ins": 0, ...}`. It's never part of what was said: transcription stops there.
+TRAILER = "|||"
 
 
 @dataclass(frozen=True)
@@ -64,7 +67,7 @@ def chat_prompt(processor, messages: list[dict]) -> str:
 
 
 def clean_transcript(text: str) -> str:
-    text = SPECIAL.sub(" ", text)
+    text = SPECIAL.sub(" ", text.split(TRAILER, 1)[0])
     return re.sub(r"\s+", " ", text).strip().strip('"“”').strip()
 
 
@@ -89,6 +92,8 @@ def hear(model, processor, audio: np.ndarray, max_tokens: int = 160) -> Heard:
                                 mask=inputs.get("attention_mask"), pixel_values=None, max_tokens=max_tokens,
                                 temperature=0.0, **extra):
         pieces.append(step.text)
+        if TRAILER in "".join(pieces[-3:]):
+            break  # the rest would be the scoring line, and its tokens aren't part of the confidence
         if step.logprobs is not None and step.token is not None:
             probs.append(float(mx.exp(step.logprobs.reshape(-1)[step.token]).item()))
     return Heard(clean_transcript("".join(pieces)), confidence(probs))

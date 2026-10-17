@@ -32,6 +32,12 @@ def test_clean_transcript():
     assert clean_transcript("<|tts_eos|>") == ""
 
 
+def test_clean_transcript_drops_the_asr_scoring_trailer():
+    trailer = '|||{"wer": 0.0, "ins": 0, "del": 0, "sub": 0, "ref_len": 3, "hyp_len": 3}'
+    assert clean_transcript(f"No, not sir. {trailer}") == "No, not sir."
+    assert clean_transcript(f'Are you real? |||{{"wer": 0.0, "ins"') == "Are you real?"  # cut off mid-trailer
+
+
 def test_confidence_is_the_geometric_mean():
     assert confidence([]) == 0.0
     assert abs(confidence([0.9, 0.9]) - 0.9) < 1e-9
