@@ -49,3 +49,32 @@ If a search term finds nothing close, skip it and say which; nothing is blocked 
 
 Pick relaxed, natural-looking takes over big theatrical ones: she's someone hanging out in your room, not a game
 character. That's a taste call, so trust your eye.
+
+## Her standing body: conversation mocap (BEAT)
+
+Mixamo's idle and talking clips read as acted, so while she stands still her whole body plays **real conversation
+motion capture** instead: Sophie, one of the speakers in BEAT ([huggingface.co/datasets/H-Liu1997/BEAT](https://huggingface.co/datasets/H-Liu1997/BEAT),
+Apache-2.0 on its card), in two 10-minute conversations (`7_sophie_1_1_1`, `7_sophie_1_2_2`: BVH at 120 fps, a
+word-level TextGrid and the audio). They live in `client-unity/Imports/Mocap/BEAT/` (git-ignored, ~330 MB).
+
+`make quest-animations` cuts and converts them before importing:
+1. `scripts/avatar/beat_segments.py` cuts 16 **talking** clips (8-15 s pieces of her speech runs, the ones with the
+   most typical arm motion) and 16 **calm** clips (the 8 s stretches where her arms move least). BEAT records only
+   the speaker, who talks ~85% of the time and never pauses longer than 1.6 s, so there's no true listening to cut;
+   the calm clips stand in. Each clip is centred, faced forward, put on the floor and written as a 30 fps BVH to
+   `Clips/`, with `segments.json` listing where each came from.
+2. `scripts/blender/beat_clips.py` turns each into an armature-only FBX in `FBX/` (metres).
+3. `BodyAnimation.ImportMocap` copies them to `Assets/Silverhand/Animations/BEAT/` as in-place Humanoid clips (bones
+   mapped by name: Unity's guess swaps her thumbs and index fingers) on a full-body **Stance** layer.
+
+At runtime `HumanoidBody` fades the Stance layer in whenever she stands still (out for walking, turning, sitting and
+leaning) and crossfades over 1 s from clip to clip: a calm one while she's quiet, a talking one while her voice
+plays, another of the same kind before each ends. While she's quiet a **QuietArms** layer pulls her arms 40% of the
+way toward Mixamo's resting pose (`quietArms`), since even the calm stretches gesture some. Gaze IK and the
+gesture clips play on top.
+
+`make quest-poses` renders her in a few frames of any clips to `client-unity/Imports/Checks/poses.png`
+(`SILVERHAND_POSE_CLIPS=talk_02,calm_07@0.4/2.4/4.2/7.3` picks clips and, optionally, the seconds), so a clip can be
+checked without the headset.
+
+Sitting still uses Mixamo (`sitting_idle`, `talking_2`); BEAT has no seated recordings.

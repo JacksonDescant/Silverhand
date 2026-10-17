@@ -1,4 +1,4 @@
-.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -51,8 +51,13 @@ quest-setup:  ## apply the Quest project settings to client-unity/ (close the Un
 quest-scene:  ## (re)build the main scene and run Meta's setup fixes, with this Mac's LAN IP baked in (close the Editor first)
 	SILVERHAND_SERVER=$(LAN_IP) $(UNITY_BATCH) -executeMethod Silverhand.Editor.SceneBuilder.Create
 
-quest-animations:  ## import the Mixamo downloads in client-unity/Imports/Mixamo (docs/animations.md) and build her animator; then make quest-scene
+quest-animations:  ## import the Mixamo downloads and the BEAT conversation mocap (docs/animations.md) and build her animator; then make quest-scene
+	@if ls client-unity/Imports/Mocap/BEAT/*.bvh >/dev/null 2>&1; then \
+		uv run python -m scripts.avatar.beat_segments && blender -b --factory-startup -P scripts/blender/beat_clips.py; fi
 	$(UNITY_BATCH) -executeMethod Silverhand.Editor.BodyAnimation.ImportAndBuild
+
+quest-poses:  ## render her in a few frames of some clips (SILVERHAND_POSE_CLIPS=calm_00,talk_00) to client-unity/Imports/Checks/poses.png
+	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Render
 
 quest-her:  ## bake + assemble her MetaHuman (docs/avatar-pipeline.md) and import it into Unity; then make quest-scene
 	uv run python -m scripts.avatar.bake_face

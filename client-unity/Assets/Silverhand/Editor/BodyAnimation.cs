@@ -15,17 +15,23 @@ namespace Silverhand.Editor
     ///    Assets so Unity doesn't import the raw files with default settings first;
     /// 2. imports them as Humanoid, with the clips retargeted from Y Bot's avatar and moved in place (the NavMesh
     ///    agent moves her, not the animation);
-    /// 3. builds Body.controller: locomotion, sitting, leaning, turns and idle fidgets on the base layer, talking
-    ///    and gestures on upper-body layers. A missing clip just leaves its state out.
-    /// HumanoidBody (runtime) drives the parameters named here.
+    /// 3. imports her conversation mocap, if it's been cut (BEAT: scripts/avatar/beat_segments.py, then
+    ///    scripts/blender/beat_clips.py), as in-place Humanoid clips;
+    /// 4. builds Body.controller: locomotion, sitting, leaning, turns and idle fidgets on the base layer; the
+    ///    mocap on a full-body Stance layer while she stands (HumanoidBody crossfades its clips), with a QuietArms
+    ///    layer that settles her arms while she's quiet; talking and gestures on upper-body layers. A missing clip
+    ///    just leaves its state out.
+    /// HumanoidBody (runtime) drives the parameters, layers and state names used here.
     /// </summary>
     public static class BodyAnimation
     {
         public const string AvatarDir = "Assets/Silverhand/Avatar/YBot";
         public const string AvatarModel = AvatarDir + "/YBot.fbx";
         public const string ClipDir = "Assets/Silverhand/Animations/Mixamo";
+        public const string MocapDir = "Assets/Silverhand/Animations/BEAT";
         public const string ControllerPath = "Assets/Silverhand/Animations/Body.controller";
         const string MaskPath = "Assets/Silverhand/Animations/UpperBody.mask";
+        const string ArmsMaskPath = "Assets/Silverhand/Animations/Arms.mask";
 
         static readonly HashSet<string> Looping = new()
         {
@@ -126,15 +132,102 @@ namespace Silverhand.Editor
                 importer.SaveAndReimport();
             }
             Debug.Log($"[Silverhand] imported Y Bot and {AssetDatabase.FindAssets("t:Model", new[] { ClipDir }).Length} clips");
+            ImportMocap();
         }
 
-        public static void Build()
+        /// <summary>Her BEAT conversation clips (talk_NN, calm_NN): real people's body language in conversation, for
+        /// standing still. Skipped if they haven't been cut (docs/animations.md).</summary>
+        static void ImportMocap()
         {
-            var clips = AssetDatabase.FindAssets("t:AnimationClip", new[] { ClipDir })
+            var source = Path.GetFullPath(Path.Combine("Imports", "Mocap", "BEAT", "FBX"));
+            var files = Directory.Exists(source) ? Directory.GetFiles(source, "*.fbx") : Array.Empty<string>();
+            if (files.Length == 0)
+            {
+                Debug.Log($"[Silverhand] no conversation mocap at {source}: she stands with the Mixamo idle (docs/animations.md)");
+                return;
+            }
+            Directory.CreateDirectory(MocapDir);
+            var names = files.Select(Path.GetFileName).ToHashSet();
+            foreach (var stale in Directory.GetFiles(MocapDir, "*.fbx").Where(f => !names.Contains(Path.GetFileName(f))))
+                AssetDatabase.DeleteAsset(stale);
+            foreach (var file in files)
+                File.Copy(file, $"{MocapDir}/{Path.GetFileName(file)}", true);
+            AssetDatabase.Refresh();
+
+            Avatar avatar = null;  // the first clip's skeleton; they all share it
+            foreach (var path in names.OrderBy(n => n).Select(n => $"{MocapDir}/{n}"))
+            {
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.animationType = ModelImporterAnimationType.Human;
+                importer.avatarSetup = avatar == null ? ModelImporterAvatarSetup.CreateFromThisModel : ModelImporterAvatarSetup.CopyFromOther;
+                importer.sourceAvatar = avatar;
+                importer.importAnimation = true;
+                var take = importer.defaultClipAnimations.First();
+                take.name = Path.GetFileNameWithoutExtension(path);
+                take.loopTime = false;  // HumanoidBody crossfades to another clip before one ends
+                // In place: her sway and steps stay in the pose (Bake Into Pose), around where beat_segments.py
+                // centred and faced each clip, so one clip crossfades into the next without moving her.
+                take.lockRootRotation = true;
+                take.keepOriginalOrientation = true;
+                take.lockRootPositionXZ = true;
+                take.keepOriginalPositionXZ = true;
+                take.lockRootHeightY = true;
+                take.heightFromFeet = true;
+                take.keepOriginalPositionY = false;
+                importer.clipAnimations = new[] { take };
+                importer.SaveAndReimport();
+                if (avatar != null)
+                    continue;
+                var auto = importer.humanDescription.human.Length;
+                importer.humanDescription = MocapBones(importer.humanDescription);
+                importer.SaveAndReimport();
+                Debug.Log($"[Silverhand] mocap bones: {auto} auto-mapped, {importer.humanDescription.human.Length} by name");
+                avatar = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Avatar>().First();
+                var map = importer.humanDescription.human.ToDictionary(h => h.humanName, h => h.boneName);
+                Debug.Log($"[Silverhand] mocap skeleton: humanoid {(avatar.isHuman && avatar.isValid ? "valid" : "INVALID")}, {map.Count} bones; " +
+                          string.Join(", ", new[] { "Chest", "UpperChest", "Neck", "LeftToes", "Left Thumb Proximal", "Left Index Proximal", "Left Index Distal" }
+                              .Select(b => $"{b}={map.GetValueOrDefault(b, "(none)")}")));
+            }
+            Debug.Log($"[Silverhand] imported {names.Count} mocap clips");
+        }
+
+        /// <summary>The BEAT skeleton's humanoid bones by name. Unity's automatic mapping swaps her thumbs and index
+        /// fingers, and leaves the top spine joint out (its bend would land in her neck).</summary>
+        static HumanDescription MocapBones(HumanDescription description)
+        {
+            var bones = new Dictionary<string, string>
+            {
+                ["Hips"] = "Hips", ["Spine"] = "Spine", ["Chest"] = "Spine2", ["UpperChest"] = "Spine3", ["Neck"] = "Neck", ["Head"] = "Head",
+            };
+            foreach (var side in new[] { "Left", "Right" })
+            {
+                bones[$"{side}UpperLeg"] = $"{side}UpLeg";
+                bones[$"{side}LowerLeg"] = $"{side}Leg";
+                bones[$"{side}Foot"] = $"{side}Foot";
+                bones[$"{side}Toes"] = $"{side}ToeBase";
+                bones[$"{side}Shoulder"] = $"{side}Shoulder";
+                bones[$"{side}UpperArm"] = $"{side}Arm";
+                bones[$"{side}LowerArm"] = $"{side}ForeArm";
+                bones[$"{side}Hand"] = $"{side}Hand";
+                foreach (var finger in new[] { "Thumb", "Index", "Middle", "Ring", "Pinky" })
+                    foreach (var (part, n) in new[] { ("Proximal", 1), ("Intermediate", 2), ("Distal", 3) })
+                        bones[$"{side} {finger} {part}"] = $"{side}Hand{finger}{n}";
+            }
+            description.human = bones.Select(b => new HumanBone { humanName = b.Key, boneName = b.Value, limit = new HumanLimit { useDefaultValues = true } }).ToArray();
+            return description;
+        }
+
+        static Dictionary<string, AnimationClip> Clips(string dir) =>
+            !AssetDatabase.IsValidFolder(dir) ? new() : AssetDatabase.FindAssets("t:AnimationClip", new[] { dir })
                 .Select(AssetDatabase.GUIDToAssetPath).Distinct()
                 .SelectMany(AssetDatabase.LoadAllAssetsAtPath).OfType<AnimationClip>()
                 .Where(c => !c.name.StartsWith("__preview__"))
                 .GroupBy(c => c.name).ToDictionary(g => g.Key, g => g.First());
+
+        public static void Build()
+        {
+            var clips = Clips(ClipDir);
+            var mocap = Clips(MocapDir);
             if (!clips.ContainsKey("idle_breathing") || !clips.ContainsKey("walk"))
                 throw new InvalidOperationException("Body.controller needs at least idle_breathing and walk (docs/animations.md)");
 
@@ -158,12 +251,43 @@ namespace Silverhand.Editor
             }).ToArray();
 
             BaseLayer(controller, clips);
+            StanceLayers(controller, clips, mocap);
             var mask = UpperBodyMask();
             TalkingLayer(controller, clips, mask);
             GestureLayer(controller, clips, mask);
             AssetDatabase.SaveAssets();
             Debug.Log($"[Silverhand] built {ControllerPath} from {clips.Count} clips: {string.Join(", ", clips.Keys.OrderBy(k => k))}; " +
-                      $"walk clip speed {WalkClipSpeed():F2} m/s");
+                      $"{mocap.Count} mocap clips ({mocap.Keys.Count(k => k.StartsWith("talk_"))} talking, " +
+                      $"{mocap.Keys.Count(k => k.StartsWith("calm_"))} calm); walk clip speed {WalkClipSpeed():F2} m/s");
+            if (HerAvatar.Present)
+                foreach (var clip in new[] { "idle_breathing", "calm_00", "talk_00" })
+                    if (clips.TryGetValue(clip, out var c) || mocap.TryGetValue(clip, out c))
+                        CheckOnHer(c);
+        }
+
+        /// <summary>Poses her with the clip's first frame and logs which way she faces and where her feet and head
+        /// are, so a clip that would turn her round, sink her or float her shows up in the build log.</summary>
+        static void CheckOnHer(AnimationClip clip)
+        {
+            var her = (GameObject)UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(HerAvatar.Model));
+            try
+            {
+                var animator = her.GetComponent<Animator>() ?? her.AddComponent<Animator>();
+                animator.avatar = AssetDatabase.LoadAllAssetsAtPath(HerAvatar.Model).OfType<Avatar>().First();
+                clip.SampleAnimation(her, 0f);
+                var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+                var chest = animator.GetBoneTransform(HumanBodyBones.Chest) ?? animator.GetBoneTransform(HumanBodyBones.Spine);
+                var left = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm).position;
+                var right = animator.GetBoneTransform(HumanBodyBones.RightUpperArm).position;
+                var facing = Vector3.Cross(Vector3.up, left - right).normalized;  // shoulders' normal, toward her front
+                var feet = Mathf.Min(animator.GetBoneTransform(HumanBodyBones.LeftFoot).position.y, animator.GetBoneTransform(HumanBodyBones.RightFoot).position.y);
+                Debug.Log($"[Silverhand] {clip.name} on her: faces ({facing.x:F2}, {facing.z:F2}), hips at ({hips.position.x:F2}, {hips.position.y:F2}, {hips.position.z:F2}), " +
+                          $"chest {chest.position.y:F2} m, head {animator.GetBoneTransform(HumanBodyBones.Head).position.y:F2} m, ankles {feet:F2} m");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(her);
+            }
         }
 
         public static string GestureTrigger(string clip) => "G_" + clip;
@@ -245,6 +369,34 @@ namespace Silverhand.Editor
             back.exitTime = 0.85f;
         }
 
+        static void StanceLayers(AnimatorController controller, Dictionary<string, AnimationClip> clips, Dictionary<string, AnimationClip> mocap)
+        {
+            if (!mocap.ContainsKey("calm_00"))
+                return;
+            var index = AddMaskedLayer(controller, "Stance", null, 0f);  // HumanoidBody fades it in while she stands
+            var layers = controller.layers;
+            layers[index].iKPass = true;  // her gaze, on top of the mocap
+            controller.layers = layers;
+            var sm = controller.layers[index].stateMachine;
+            foreach (var (name, clip) in mocap.OrderBy(kv => kv.Key))
+            {
+                var state = sm.AddState(name);
+                state.motion = clip;
+                state.iKOnFeet = true;  // feet where the mocap put them, not where retargeting drifts them
+                if (name == "calm_00")
+                    sm.defaultState = state;
+            }
+
+            // Even the calmest stretches of a conversation gesture some: while she's quiet her arms settle part way
+            // toward the resting pose.
+            var arms = AddMaskedLayer(controller, "QuietArms", Mask(ArmsMaskPath, part => part is AvatarMaskBodyPart.LeftArm
+                or AvatarMaskBodyPart.RightArm or AvatarMaskBodyPart.LeftFingers or AvatarMaskBodyPart.RightFingers), 0f);
+            var armsMachine = controller.layers[arms].stateMachine;
+            var rest = armsMachine.AddState("Rest");
+            rest.motion = clips["idle_breathing"];
+            armsMachine.defaultState = rest;
+        }
+
         static void TalkingLayer(AnimatorController controller, Dictionary<string, AnimationClip> clips, AvatarMask mask)
         {
             if (!clips.ContainsKey("talking_1"))
@@ -300,23 +452,21 @@ namespace Silverhand.Editor
             return t;
         }
 
-        static AvatarMask UpperBodyMask()
+        static AvatarMask UpperBodyMask() => Mask(MaskPath, part => part is AvatarMaskBodyPart.Body or AvatarMaskBodyPart.Head
+            or AvatarMaskBodyPart.LeftArm or AvatarMaskBodyPart.RightArm or AvatarMaskBodyPart.LeftFingers
+            or AvatarMaskBodyPart.RightFingers or AvatarMaskBodyPart.LeftHandIK or AvatarMaskBodyPart.RightHandIK);
+
+        static AvatarMask Mask(string path, Func<AvatarMaskBodyPart, bool> active)
         {
-            var mask = AssetDatabase.LoadAssetAtPath<AvatarMask>(MaskPath);
+            var mask = AssetDatabase.LoadAssetAtPath<AvatarMask>(path);
             if (mask == null)
             {
                 mask = new AvatarMask();
-                AssetDatabase.CreateAsset(mask, MaskPath);
+                AssetDatabase.CreateAsset(mask, path);
             }
             foreach (AvatarMaskBodyPart part in Enum.GetValues(typeof(AvatarMaskBodyPart)))
-            {
-                if (part == AvatarMaskBodyPart.LastBodyPart)
-                    continue;
-                var upper = part is AvatarMaskBodyPart.Body or AvatarMaskBodyPart.Head or AvatarMaskBodyPart.LeftArm
-                    or AvatarMaskBodyPart.RightArm or AvatarMaskBodyPart.LeftFingers or AvatarMaskBodyPart.RightFingers
-                    or AvatarMaskBodyPart.LeftHandIK or AvatarMaskBodyPart.RightHandIK;
-                mask.SetHumanoidBodyPartActive(part, upper);
-            }
+                if (part != AvatarMaskBodyPart.LastBodyPart)
+                    mask.SetHumanoidBodyPartActive(part, active(part));
             EditorUtility.SetDirty(mask);
             return mask;
         }

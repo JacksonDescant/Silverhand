@@ -5,6 +5,9 @@ except this file is git-ignored; the import scripts copy what they need into `As
 committed.
 
 - `Mixamo/`: her animations and the Y Bot stand-in (`docs/animations.md`), imported by `make quest-animations`.
+- `Mocap/BEAT/`: two BEAT conversation recordings (BVH, TextGrid, WAV) for her standing body (`docs/animations.md`);
+  `make quest-animations` cuts them into `Clips/` (BVH), converts those to `FBX/` and imports them.
+- `Checks/`: renders for checking by eye (`make quest-poses` writes `poses.png`).
 - `MetaHuman/`: her MetaHuman export from Unreal (`docs/avatar-pipeline.md`), baked and optimized by Claude's scripts:
   - `DCC/`: the DCC Export: `head.dna` (head meshes LOD0-7, 820 face joints, the expression rig), `body.dna`
     (LOD0-3), `Maps/` (2K skin, eyes, teeth, eyelashes) and `Masks/` (wrinkle masks).

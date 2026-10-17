@@ -17,8 +17,10 @@ namespace Silverhand.Body
     ///   table, stand up, turn;
     /// - gaze: head and eyes on the user by default (humanoid IK); glances at anchors or points for a while;
     /// - gesture: an upper-body clip (nod, shrug, wave…) over whatever else she's doing.
-    /// Between intents: she turns to face the user when they've moved round her, shifts her weight now and
-    /// then, and moves her upper body while she talks (from her voice's loudness).
+    /// Between intents: she turns to face the user when they've moved round her. Standing, her body is real
+    /// conversation mocap (the Stance layer): calm clips while she listens or idles, talking clips while her
+    /// voice is playing, crossfaded one into the next. Without the mocap she shifts her weight now and then and
+    /// moves her upper body while she talks (from her voice's loudness).
     /// Reports body_state (5 Hz and on change) and intent_status. Animator parameters come from
     /// Editor/BodyAnimation.cs.
     /// </summary>
@@ -45,6 +47,12 @@ namespace Silverhand.Body
         [SerializeField] float seatApproach = 0.55f;
         [Tooltip("Turn to face the user when they're further than this off her front, while she's idle.")]
         [SerializeField] float faceUserBeyondDegrees = 55f;
+        [Tooltip("While she's quiet, how far her arms settle from the mocap toward a resting pose (0..1).")]
+        [SerializeField] float quietArms = 0.4f;
+        [Tooltip("Seconds of silence in her voice before her body goes from talking back to calm.")]
+        [SerializeField] float talkHangover = 1.2f;
+
+        const float StanceFade = 1f;
 
         // A relaxed indoor walk is ~1 m/s; slower than ~0.7 the walk clip has to play in slow motion.
         static readonly Dictionary<string, float> Speeds = new() { ["slow"] = 0.7f, ["normal"] = 1.0f, ["brisk"] = 1.3f };
@@ -59,6 +67,13 @@ namespace Silverhand.Body
         VoiceMeter _meter;
         int _talkingLayer = -1;
         float _talkWeight;
+
+        int _stanceLayer = -1, _armsLayer = -1;
+        readonly List<int> _calmClips = new(), _talkClips = new();
+        float _stanceWeight, _armsWeight;
+        bool _stanceTalking;
+        int _stanceClip;
+        float _voiceAt = -100f;
 
         Intent _locomotion;
         Coroutine _routine;
@@ -86,6 +101,27 @@ namespace Silverhand.Body
             _agent.updateRotation = false;
             _agent.enabled = false;  // until the room's NavMesh exists
             _talkingLayer = _anim.GetLayerIndex("Talking");
+            _stanceLayer = _anim.GetLayerIndex("Stance");
+            _armsLayer = _anim.GetLayerIndex("QuietArms");
+            if (_stanceLayer >= 0)
+            {
+                StanceClips("calm", _calmClips);
+                StanceClips("talk", _talkClips);
+                if (_calmClips.Count == 0)
+                    _stanceLayer = -1;
+                Debug.Log($"[Silverhand] stance mocap: {_calmClips.Count} calm, {_talkClips.Count} talking clips");
+            }
+        }
+
+        void StanceClips(string kind, List<int> into)
+        {
+            for (var i = 0; ; i++)
+            {
+                var state = Animator.StringToHash($"{kind}_{i:00}");
+                if (!_anim.HasState(_stanceLayer, state))
+                    return;
+                into.Add(state);
+            }
         }
 
         void Start()
@@ -411,6 +447,7 @@ namespace Silverhand.Body
             else if (_routine == null && !_busy && _posture == BodyStatePosture.Standing)
                 FaceUserWhenAround();
 
+            Stance(moving);
             Talk();
             Fidget(moving);
             _userObstacle.position = new Vector3(User.position.x, 0f, User.position.z);
@@ -432,13 +469,47 @@ namespace Silverhand.Body
                 StartCoroutine(Turn(toUser));
         }
 
+        /// <summary>Standing still, her whole body plays conversation mocap: a calm clip while she's quiet, a talking
+        /// one while her voice plays, and another of the same kind before each ends. Walking, turning, sitting or
+        /// leaning, the base layer's clips take over.</summary>
+        void Stance(bool moving)
+        {
+            if (_stanceLayer < 0)
+                return;
+            var standing = !moving && !_busy && _posture == BodyStatePosture.Standing;
+            _stanceWeight = Mathf.MoveTowards(_stanceWeight, standing ? 1f : 0f, Time.deltaTime / (standing ? 0.6f : 0.25f));
+            _anim.SetLayerWeight(_stanceLayer, _stanceWeight);
+
+            if (_meter != null && _meter.Level > 0.015f)
+                _voiceAt = Time.time;
+            var talking = _talkClips.Count > 0 && Time.time - _voiceAt < talkHangover;
+            var info = _anim.GetCurrentAnimatorStateInfo(_stanceLayer);
+            var ending = !_anim.IsInTransition(_stanceLayer) && info.length * (1f - info.normalizedTime) < StanceFade + 0.2f;
+            if (talking != _stanceTalking || ending)
+            {
+                _stanceTalking = talking;
+                var clips = talking ? _talkClips : _calmClips;
+                var next = clips[Random.Range(0, clips.Count)];
+                if (next == _stanceClip && clips.Count > 1)
+                    next = clips[(clips.IndexOf(next) + 1) % clips.Count];
+                _stanceClip = next;
+                _anim.CrossFadeInFixedTime(next, StanceFade, _stanceLayer, Random.Range(0f, 2f));
+            }
+
+            _armsWeight = Mathf.MoveTowards(_armsWeight, talking ? 0f : quietArms, Time.deltaTime);
+            if (_armsLayer >= 0)
+                _anim.SetLayerWeight(_armsLayer, _armsWeight * _stanceWeight);
+        }
+
         void Talk()
         {
             if (_talkingLayer < 0)
                 return;
             var level = _meter != null ? _meter.Level : 0f;
             // Mixamo's talking clips are big, presenter-style arm waving: only a hint of them (0.6 was too much).
-            var target = level > 0.015f && _posture != BodyStatePosture.Walking ? 0.25f : 0f;
+            // Standing, the conversation mocap does her talking instead.
+            var mocap = _stanceLayer >= 0 && _posture == BodyStatePosture.Standing;
+            var target = level > 0.015f && _posture != BodyStatePosture.Walking && !mocap ? 0.25f : 0f;
             _talkWeight = Mathf.MoveTowards(_talkWeight, target, Time.deltaTime * (target > _talkWeight ? 3f : 1.2f));
             _anim.SetLayerWeight(_talkingLayer, _talkWeight);
             // Talking clip 2 is the seated one (Editor/BodyAnimation.cs): her upper body talks the way she's sitting.
@@ -447,7 +518,7 @@ namespace Silverhand.Body
 
         void Fidget(bool moving)
         {
-            if (Time.time < _nextFidget)
+            if (Time.time < _nextFidget || _stanceLayer >= 0)  // the mocap shifts her weight on its own
                 return;
             _nextFidget = Time.time + Random.Range(18f, 35f);
             if (!moving && !_busy && _routine == null && _posture == BodyStatePosture.Standing && _talkWeight < 0.05f)
@@ -459,12 +530,15 @@ namespace Silverhand.Body
 
         // Head and eyes
 
-        void OnAnimatorIK(int layerIndex)
+        void LateUpdate()
         {
             // The head follows the gaze slowly and only partly; the eyes do the rest. A head locked on the user
-            // read as staring (first MetaHuman session).
-            var goal = GazeGoal();
-            _gazePoint = Vector3.SmoothDamp(_gazePoint, goal, ref _gazeVelocity, 0.35f);
+            // read as staring (first MetaHuman session). Smoothed once a frame: OnAnimatorIK runs once per IK layer.
+            _gazePoint = Vector3.SmoothDamp(_gazePoint, GazeGoal(), ref _gazeVelocity, 0.35f);
+        }
+
+        void OnAnimatorIK(int layerIndex)
+        {
             var eyes = _anim.GetBoneTransform(HumanBodyBones.Head);
             var behind = eyes != null && Vector3.Angle(transform.forward, Vector3.ProjectOnPlane(_gazePoint - eyes.position, Vector3.up)) > 110f;
             _anim.SetLookAtWeight(behind ? 0.3f : 1f, 0.08f, 0.45f, 1f, 0.6f);
