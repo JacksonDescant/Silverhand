@@ -8,7 +8,7 @@ Update this file whenever a message changes.
 
 ## LLM output markup
 
-The brain's reply is streamed as plain speech with inline tags. The model learns the tags from `server/brain/standing_rules.md`. `server/brain/tags.py` splits the stream into **text** (sent to TTS) and **events** (sent to TTS and the body).
+The brain's reply is streamed as plain speech with inline tags. The model learns the tags from `server/brain/standing_rules.md`. `server/brain/tags.py` splits the stream into **text** (spoken by MiniCPM-o) and **events** (for the body from M5; the voice doesn't take them yet, see PLAN.md M3).
 
 | Kind | Syntax | Example | Event |
 |---|---|---|---|
@@ -54,7 +54,7 @@ what the user actually said
 
 Fields are sent **only when they change** (`ChangedContext`). The time is sent at the start of a session and again when the part of day changes. Repeating unchanged fields every turn made the model treat them as topics.
 
-Some fields are per-turn rather than persistent, and are sent only on the turn they apply to. For example, `hearing: their last words were hard to make out…` is added when Parakeet's confidence is under `stt.unclear_below`, so she can say "sorry, what?" (see `server/voice/stt.py`, `UNCLEAR_MARKER`).
+Some fields are per-turn rather than persistent, and are sent only on the turn they apply to. For example, `hearing: their last words were hard to make out…` is added when MiniCPM-o's transcript confidence is under `senses.hearing.unclear_below`, so she can say "sorry, what?" (see `server/voice/hearing.py`, `UNCLEAR_MARKER`).
 
 History keeps each message exactly as it was sent, context included. Each prompt therefore extends the previous one exactly, which is what lets the MLX prefix cache reuse work on sliding-window models like Gemma 4. Later fields are memories (M4), room anchors (M5), and what the camera sees (M6).
 

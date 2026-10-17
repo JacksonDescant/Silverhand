@@ -1,6 +1,6 @@
 """Print the machine and environment facts that matter for Silverhand, and fail on hard problems.
 
-Usage: uv run python scripts/check_env.py
+Usage: make check   (uv run python -m scripts.check_env)
 """
 
 import importlib
@@ -10,14 +10,15 @@ import subprocess
 import sys
 
 PACKAGES = [
-    "mlx", "mlx-lm", "mlx-vlm", "mlx-audio", "parakeet-mlx",
-    "pipecat-ai", "onnxruntime", "pydantic", "pyyaml", "psutil",
+    "mlx", "mlx-vlm", "mlx-audio", "pipecat-ai", "onnxruntime", "pydantic", "pyyaml", "psutil",
 ]
-# Modules the voice pipeline will import; failures here are warnings until M2.
+# Modules the voice pipeline imports; reported as warnings.
 IMPORT_CHECKS = [
     ("pipecat.audio.vad.silero", "SileroVADAnalyzer"),
     ("pipecat.audio.turn.smart_turn.local_smart_turn_v3", "LocalSmartTurnAnalyzerV3"),
     ("pipecat.transports.smallwebrtc.transport", "SmallWebRTCTransport"),
+    ("mlx_vlm.models.minicpmo", "Model"),
+    ("mlx_audio.codec.models.stepaudio2", "StepAudio2Token2Wav"),
 ]
 MIN_MEMORY_GB = 48
 

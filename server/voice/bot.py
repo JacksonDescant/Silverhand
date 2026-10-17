@@ -4,20 +4,17 @@
     make voice      # then open http://localhost:7860 in Chrome and connect
 
 Pipeline:
-    mic → Parakeet STT → user turn (Silero VAD + Smart Turn v3.2) → brain → Qwen3-TTS (cloned voice) → speaker
+    mic → MiniCPM-o hearing → user turn (Silero VAD + Smart Turn v3.2) → Gemma (brain) → MiniCPM-o voice → speaker
 
-Chrome's echo cancellation keeps her voice from the laptop speakers out of the mic, so interruptions work
-without headphones. She greets you when you connect. Each turn (what she heard, what she said, timings) is
-logged to data/sessions/<start time>.jsonl, and its timings to data/metrics/voice-<brain profile>.jsonl (`make bench`).
-
-Until a reference voice is picked (`make voice-pick`), you can try a candidate with
-SILVERHAND_TRY_VOICE=<candidate name> make voice.
+Gemma writes every word; MiniCPM-o only hears and speaks. Chrome's echo cancellation keeps her voice from the
+laptop speakers out of the mic, so interruptions work without headphones. She greets you when you connect.
+Each turn (what she heard, what she said, timings) is logged to data/sessions/<start time>.jsonl, and its
+timings to data/metrics/voice-<brain profile>.jsonl (`make bench`).
 """
 
-import os
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from functools import lru_cache
 
 from loguru import logger
 from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
@@ -38,57 +35,59 @@ from pipecat.workers.runner import WorkerRunner
 
 from server.brain.client import BrainClient
 from server.brain.prompt import load_stable_prefix
-from server.config import load_config, local_model_path, repo_path
+from server.config import load_config, local_model_path, repo_path, senses_model_dir
+from server.voice import minicpm, mlx_thread
 from server.voice.brain import BrainProcessor, GreetFrame
-from server.voice.stt import ParakeetSTTService, load_parakeet
-from server.voice.tts import CloneTTSService, load_engine_model, make_engine
+from server.voice.hearing import MiniCPMHearing
+from server.voice.speech import MiniCPMSpeech
 
 
-def reference_voice() -> tuple[Path, str]:
-    """The picked reference voice, or a candidate named in SILVERHAND_TRY_VOICE."""
-    voice_dir = repo_path(load_config()["tts"]["reference_voice_dir"])
-    if trial := os.environ.get("SILVERHAND_TRY_VOICE"):
-        import yaml
+@lru_cache(maxsize=1)
+def load_senses():
+    """MiniCPM-o (model, processor), loaded once and shared by hearing, speech and every session."""
+    model_dir = senses_model_dir()
+    if not model_dir.exists():
+        sys.exit(f"{model_dir} is missing: run `make models`")
+    return mlx_thread.run_sync(minicpm.load, model_dir)
 
-        wav = repo_path(f"data/voice-candidates/{trial}.design.wav")
-        if not wav.exists():
-            sys.exit(f"no candidate {trial!r} in data/voice-candidates/")
-        return wav, yaml.safe_load((voice_dir / "design.yaml").read_text())["sample_text"].strip()
-    if not (voice_dir / "reference.wav").exists():
-        sys.exit("No reference voice yet. Pick one with `make voice-pick NAME=...`, or try a candidate with "
-                 "SILVERHAND_TRY_VOICE=<name> make voice")
-    return voice_dir / "reference.wav", (voice_dir / "reference.txt").read_text().strip()
+
+@lru_cache(maxsize=1)
+def load_voice() -> minicpm.Voice:
+    model, processor = load_senses()
+    senses = load_config()["senses"]
+    reference = repo_path(senses["reference_voice"])
+    if not reference.exists():
+        sys.exit(f"no reference voice at {reference}")
+    return mlx_thread.run_sync(lambda: minicpm.Voice(
+        model, processor, reference_wav=reference, codec_dir=local_model_path(senses["codec"]),
+        speech_tokenizer_dir=local_model_path(senses["speech_tokenizer"])))
 
 
 @dataclass
 class VoiceStages:
     """Everything between audio in and audio out. The browser bot and scripts/voice_smoke.py share it."""
 
-    stt: ParakeetSTTService
+    hearing: MiniCPMHearing
     user_agg: FrameProcessor
     brain: BrainProcessor
-    tts: CloneTTSService
+    speech: MiniCPMSpeech
     assistant_agg: FrameProcessor
 
     def pipeline(self, audio_in: FrameProcessor, audio_out: FrameProcessor) -> Pipeline:
-        return Pipeline([audio_in, self.stt, self.user_agg, self.brain, self.tts, audio_out, self.assistant_agg])
+        return Pipeline([audio_in, self.hearing, self.user_agg, self.brain, self.speech, audio_out, self.assistant_agg])
 
 
-def build_stages(ref_wav: Path, ref_text: str) -> VoiceStages:
+def build_stages() -> VoiceStages:
     cfg = load_config()
-    stt = ParakeetSTTService(model_dir=local_model_path(cfg["stt"]["model"]), unclear_below=cfg["stt"]["unclear_below"])
-    engine_name = cfg["tts"]["engine"]
-    tts = CloneTTSService(
-        engine_name=engine_name,
-        engine=make_engine(engine_name, cfg["tts"]["engines"][engine_name], ref_wav, ref_text),
-        first_sentence_then_rest=cfg["tts"]["first_sentence_then_rest"],
-    )
+    model, processor = load_senses()
+    hearing = MiniCPMHearing(model=model, processor=processor, unclear_below=cfg["senses"]["hearing"]["unclear_below"])
     brain = BrainProcessor(
         client=BrainClient(),
         stable_prefix=load_stable_prefix(repo_path(cfg["persona"]["character_file"])),
         keep_gpu_warm=cfg["voice"]["keep_gpu_warm"],
-        inline_markup=tts.renders_markup,
     )
+    speech = MiniCPMSpeech(voice=load_voice(), heard=lambda: brain.replying_to,
+                           chunk_growth=cfg["senses"]["speech"]["chunk_growth"])
     vad, turn = cfg["turn"]["vad"], cfg["turn"]["smart_turn"]
     user_agg, assistant_agg = LLMContextAggregatorPair(
         LLMContext(),  # only carries the user's words to the brain; the brain keeps the real history
@@ -110,11 +109,11 @@ def build_stages(ref_wav: Path, ref_text: str) -> VoiceStages:
     async def on_assistant_turn_stopped(aggregator, message):
         brain.assistant_turn_stopped(message.content, message.interrupted)
 
-    return VoiceStages(stt, user_agg, brain, tts, assistant_agg)
+    return VoiceStages(hearing, user_agg, brain, speech, assistant_agg)
 
 
 async def bot(runner_args: RunnerArguments):
-    stages = build_stages(*reference_voice())
+    stages = build_stages()
     transport = SmallWebRTCTransport(
         webrtc_connection=runner_args.webrtc_connection,
         params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
@@ -141,13 +140,12 @@ async def bot(runner_args: RunnerArguments):
 
 def main() -> None:
     cfg = load_config()
-    reference_voice()  # fail fast, before loading anything
-    logger.info("loading speech models…")
-    load_parakeet(local_model_path(cfg["stt"]["model"]))
-    engine = cfg["tts"]["engine"]
-    load_engine_model(engine, local_model_path(cfg["tts"]["engines"][engine]["model"]))
+    logger.info("loading MiniCPM-o…")
+    load_voice()  # cached: every session shares it
     if "-t" not in sys.argv and "--transport" not in sys.argv:
         sys.argv += ["-t", "webrtc"]
+    if "--host" not in sys.argv:
+        sys.argv += ["--host", cfg["transport"]["host"]]
     if "--port" not in sys.argv:
         sys.argv += ["--port", str(cfg["transport"]["port"])]
 

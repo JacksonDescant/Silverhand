@@ -55,6 +55,10 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
 
 ## M2 — Local voice loop on the Mac
 
+> **2026-10-16:** Parakeet STT, the TTS engines (Qwen3-TTS, then Higgs TTS 3) and the voice designer were
+> replaced by **MiniCPM-o 4.5**, which now hears the user and voices Gemma's exact words
+> (`docs/decisions.md` row 20). The tasks below record how M2 was built.
+
 **Tasks**
 1. Build a Pipecat pipeline: Silero VAD (`stop_secs≈0.2`) → Smart Turn v3.2 (`LocalSmartTurnAnalyzerV3`) → parakeet-mlx STT (streaming) → brain (via the OpenAI-compatible service) → sentence/clause aggregator → streaming TTS (mlx-audio) → output.
    - **Starting point:** use `kwindla/macos-local-voice-agents`, which reports under 800 ms voice-to-voice on M-series Macs with Pipecat and MLX. Pipecat has no built-in parakeet-mlx or mlx-audio TTS service, so write thin custom services under `server/services/` behind a common TTS interface, so that M3 can swap engines.
@@ -86,28 +90,40 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
 
 ## M3 — Expressiveness and perceived speed
 
+Her voice is MiniCPM-o 4.5 speaking Gemma's words by teacher forcing (`server/voice/minicpm.py`). It sounds like
+speech, holds the words exactly, and runs at ~0.15× real time. But it takes no direct emotion control. In the
+2026-10-16 spike, instructions like "say this amused" changed delivery at random, not in the asked direction.
+
 **Tasks**
-0. **Voice bank.** From the picked voice (`persona/voice/voice.yaml`), render the emotional reads (wry, warm, irritated, amused, tired, excited) and the fillers ("mm", "hm", "yeah", a breath, a short laugh). Check each clip still sounds like her: transcribe it, and compare speaker similarity with the neutral reference. Drop any clip that drifts into a different voice.
-1. **TTS bake-off.** Put every engine behind the M2 TTS interface, cloning from `persona/voice/`. Write `scripts/tts_bakeoff.py`. It renders a fixed set of in-character lines, with `<emotion=…>` and vocal-event tags, through each engine. It saves anonymized files for blind rating and measures **time to first audio while the LLM is generating at the same time**. Candidates:
+0. **Her real voice.** Replace the placeholder `persona/voice/reference.wav` (MiniCPM's default voice) with one
+   the user likes. Check the new voice with `make voice-smoke`: her words read back must still match Gemma's. The
+   user picks it; it is a persona decision.
+1. **Audible emotion.** Find what actually moves MiniCPM's delivery. Measure each option (duration, pitch range,
+   blind listening):
+   - per-emotion reference clips of her voice, swapped in by `<emotion=…>`;
+   - emotional context before the spoken span (e.g. how she said her last line);
+   - a voice-only engine with emotion control (OpenBMB VoxCPM2 on mlx-audio) if nothing else works.
+2. **Vocal events** (`[laugh]`, `[sigh]` …): pre-rendered clips in her voice, played at the tag, unless MiniCPM
+   performs a written form ("haha") naturally.
+3. **Filler cache.** Play a filler in her voice right away when a turn ends and the real reply isn't ready within
+   about 350 ms. Vary the fillers so they don't repeat noticeably.
+4. **Listening backchannels ("duplex-lite").** Play a quiet "mm-hm" or "yeah" *while the user is still talking*,
+   at natural mid-turn pauses. Rate-limit it, and never do it during a question. Reference:
+   `maisterr/pipecat-backchannel`. This replaces most of what full duplex (M8) would have added.
+5. **Speculative generation:** when Smart Turn confidence rises above a threshold, transcribe the audio so far and
+   start the brain's prefill. Discard the result if the user keeps talking.
+6. **How they sound.** MiniCPM ignores tone instructions while transcribing. A separate "how does the speaker
+   sound?" pass costs ~0.26 s and misjudged half the spike's clips. Retry with real recordings of the user (laughing,
+   tired, upset) before wiring it into the context block.
+7. **8-bit vs 4-bit by ear.** 4-bit hears ~160 ms faster (0.32 s vs 0.48 s) and saves ~4 GB. Keep it only if the
+   voice is indistinguishable.
+8. Emit body tags as intent events on an internal bus. There is no client yet, so log them. Include `nod` as a
+   listening intent emitted alongside backchannels.
 
-   | Engine | Emotion | Nonverbals | Notes |
-   |---|---|---|---|
-   | Higgs TTS 3 (4B, mlx-audio) | inline, 21 types | laugh, sigh, cry | Only engine that clones *and* takes inline emotion. Non-commercial license is fine for this project. Speed on M5 Pro unknown. |
-   | Chatterbox-Turbo (350M) | via the emotion reference bank | 9 of 19 tags work under MLX (laugh, chuckle, gasp, cough, sigh, groan, sniff, shush, clear throat); emotion tags are ignored (resemble-ai/chatterbox#557) | Fast baseline |
-   | Qwen3-TTS 1.7B Base | via the emotion reference bank | — | The Base model **ignores `instruct`**, so you can't clone and give emotion instructions together. |
-   | CSM-1B / Marvis | from conversation context | — | Prosody follows the dialogue history. |
-   | Pocket TTS (100M, CPU) | — | — | Latency fallback; keeps the GPU free. |
+**Done when:** p50 voice-to-voice is under 1.5 s, fillers mask the rest, emotions audibly change delivery,
+backchannels feel natural rather than mechanical, and the feel-log shows improvement.
 
-2. **Emotion mapping.** Keep a table in `config.yaml` from `<emotion=…>` to each engine's mechanism: inline tag (Higgs), or which clip in `persona/voice/` to use as the clone reference (emotion reference bank).
-3. **Vocal events** (`[laugh]`, `[sigh]` …): use the engine's native tags if the winner supports them well. Otherwise play pre-rendered clips from `persona/voice/`. Don't switch to a second engine mid-reply.
-4. **Filler cache.** Play a filler from the reference set right away when a turn ends and the real reply isn't ready within about 350 ms. Vary the fillers so they don't repeat noticeably.
-5. **Listening backchannels ("duplex-lite").** Play a quiet "mm-hm" or "yeah" *while the user is still talking*, at natural mid-turn pauses. Rate-limit it, and never do it during a question. Reference: `maisterr/pipecat-backchannel`. This replaces most of what full duplex (M8) would have added.
-6. Try **speculative generation**: start LLM prefill from parakeet-mlx draft tokens when Smart Turn confidence rises above a threshold, and discard the result if the user keeps talking.
-7. Emit body tags as intent events on an internal bus. There is no client yet, so log them. Include `nod` as a listening intent emitted alongside backchannels.
-
-**Done when:** p50 is under 1.2 s, fillers mask the rest, emotions audibly change delivery, backchannels feel natural rather than mechanical, and the feel-log shows improvement.
-
-**User steps:** Blind-rate the TTS bake-off and pick the engine.
+**User steps:** Choose her voice. Blind-rate the emotion options.
 
 ---
 
@@ -206,10 +222,13 @@ This is the riskiest integration in the project, and the user is new to Unity, s
 
 **Tasks**
 1. The client streams passthrough camera frames (Passthrough Camera API; see QuestCameraKit / Unity-QuestVisionStream for reference) at 1–5 fps, plus on-demand keyframes.
-2. Server: run YOLOE (CoreML, with compute units set to allow the Neural Engine so detection stays off the GPU the LLM and TTS share) with ByteTrack on the frames. Diff tracked objects over time and raise `new_object` events. Project detections into room coordinates using pose and depth from the client, and add them to `WorldState`.
-3. **On-demand vision:** when the user asks about what they're looking at ("what is this", "read that"), send the latest frame (downscaled to ~768 px) to the brain's vision input. While it processes, play an in-character "let me look" line and turn the avatar's head toward the target.
-4. **Screen agent:** a small macOS service using ScreenCaptureKit that captures the active window when asked (or when gaze indicates the user is looking at the monitor) and feeds it to the vision path. Do not read the screen through the headset camera.
-5. Enforce privacy: never store raw frames or screenshots, only derived text.
+2. Server: run YOLOE (CoreML, with compute units set to allow the Neural Engine so detection stays off the GPU that Gemma and MiniCPM-o share) with ByteTrack on the frames. Diff tracked objects over time and raise `new_object` events. Project detections into room coordinates using pose and depth from the client, and add them to `WorldState`.
+3. **Ambient sight:** MiniCPM-o is already loaded for hearing and voice, and it understands images. Have it
+   describe the latest frame every few seconds into a `seeing` field of the context block (only when it changes),
+   so Gemma knows what's around without being asked.
+4. **On-demand vision:** when the user asks about what they're looking at ("what is this", "read that"), send the latest frame (downscaled to ~768 px) to the brain's vision input. While it processes, play an in-character "let me look" line and turn the avatar's head toward the target.
+5. **Screen agent:** a small macOS service using ScreenCaptureKit that captures the active window when asked (or when gaze indicates the user is looking at the monitor) and feeds it to the vision path. Do not read the screen through the headset camera.
+6. Enforce privacy: never store raw frames or screenshots, only derived text.
 
 **Done when:** the companion notices a newly placed object without being asked, correctly answers "what am I holding?", and can discuss what's on the Mac screen.
 
@@ -232,6 +251,11 @@ As of 2026-09-24 this isn't viable on the target machine:
 - The PersonaPlex-7B MLX ports run slower than real time at 8-bit on an M2 Max, which has *more* memory bandwidth (400 GB/s) than the M5 Pro (307 GB/s).
 - At 4-bit the output is reported as garbled.
 - It offers only preset voices, so it can't match the persona's reference voice.
+
+**2026-10-16:** MiniCPM-o 4.5 does full duplex with a cloned voice on Apple Silicon through llama.cpp-omni.
+The vendor reports RTF < 1 on an M4 Max; this machine is unverified. But only MiniCPM's own Qwen3-8B can choose
+the words there (no teacher forcing), so it would replace Gemma's voice rather than serve it. It is the most
+likely candidate for the hybrid below: the social-timing layer, with Gemma injecting substance.
 
 Most of the human-likeness value comes from "duplex-lite" in M3: listening backchannels, fillers, speculative prefill and barge-in.
 

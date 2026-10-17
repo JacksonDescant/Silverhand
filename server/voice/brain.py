@@ -5,7 +5,8 @@ It keeps the M1 conversation design instead of Pipecat's own context:
 - a context block only when something changed,
 - history exactly as sent, so the MLX prefix cache hits every turn.
 
-Tags are parsed out of the stream before TTS.
+Tags are parsed out of the stream, so her voice gets clean speech; the tags are logged until the body
+exists (M5).
 
 Input: LLMContextFrame from the user aggregator (only the last user message is used), or GreetFrame when
 someone connects, so she speaks first like a person who notices you walk in.
@@ -45,9 +46,8 @@ from server.brain.client import BrainClient
 from server.brain.prompt import NO_MEMORIES, ChangedContext, Conversation, describe_time, part_of_day
 from server.brain.tags import Event, TagParser, Text, describe, parse_all
 from server.voice import mlx_thread
-from server.voice.markup import canonical
+from server.voice.hearing import UNCLEAR_MARKER
 from server.voice.session_log import SessionLog, Turn
-from server.voice.stt import UNCLEAR_MARKER
 
 UNCLEAR_NOTE = "their last words were hard to make out; you may have misheard them"
 ARRIVAL_NOTE = "they just got here"
@@ -59,7 +59,7 @@ class GreetFrame(DataFrame):
 
 
 def split_unclear(text: str) -> tuple[str, bool]:
-    """Strip STT's unclear markers (the aggregator may have joined several transcripts). Returns (text, unclear)."""
+    """Strip hearing's unclear markers (the aggregator may have joined several transcripts). Returns (text, unclear)."""
     return text.replace(UNCLEAR_MARKER, "").strip(), UNCLEAR_MARKER in text
 
 
@@ -74,11 +74,9 @@ def last_user_text(context) -> str:
 
 
 class BrainProcessor(FrameProcessor):
-    def __init__(self, *, client: BrainClient, stable_prefix: str, keep_gpu_warm: bool, inline_markup: bool = False,
-                 **kwargs):
+    def __init__(self, *, client: BrainClient, stable_prefix: str, keep_gpu_warm: bool, **kwargs):
         super().__init__(**kwargs)
         self._client = client
-        self._inline_markup = inline_markup  # the TTS engine performs vocal events and emotions, so pass them on
         self._convo = Conversation(stable_prefix)
         self._context = ChangedContext()
         self._keep_gpu_warm = keep_gpu_warm
@@ -92,6 +90,7 @@ class BrainProcessor(FrameProcessor):
         self._carry: tuple[str, dict[str, str]] | None = None  # a turn she never answered, merged into the next
         self._turn = Turn()  # timings of the turn in progress
         self._replying: Turn | None = None  # the turn her current reply belongs to
+        self.replying_to = ""  # what her current reply answers; her voice uses it for prosody
         self.session = SessionLog()
         self.stats_log: list[dict] = []  # every turn's brain stats, for scripts/voice_smoke.py
 
@@ -168,10 +167,8 @@ class BrainProcessor(FrameProcessor):
         for event in events:
             if isinstance(event, Text):
                 await self.push_frame(LLMTextFrame(event.text))
-            elif self._inline_markup and (markup := canonical(event)):
-                await self.push_frame(LLMTextFrame(markup))  # e.g. "[laugh] ", "<emotion=warm> "
             else:
-                logger.debug(f"tag {describe(event)}")  # body intents go to the client in M5
+                logger.debug(f"tag {describe(event)}")  # emotion and body intents go to the client in M5
 
     async def _respond(self, text: str, extra_fields: dict[str, str] | None = None) -> None:
         text, unclear = split_unclear(text)
@@ -196,6 +193,7 @@ class BrainProcessor(FrameProcessor):
         self._pending, self._reply = True, []
         turn, self._turn = self._turn, Turn()
         turn.heard, turn.llm_start = text or f"({fields.get('event', '')})", time.time()
+        self.replying_to = turn.heard
         self._replying = turn
         parser = TagParser()
 

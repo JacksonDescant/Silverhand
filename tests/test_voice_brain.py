@@ -2,7 +2,7 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 
 from server.brain.client import BrainClient
 from server.voice.brain import BrainProcessor, last_user_text, split_unclear
-from server.voice.stt import UNCLEAR_MARKER
+from server.voice.hearing import UNCLEAR_MARKER
 
 
 def brain() -> BrainProcessor:

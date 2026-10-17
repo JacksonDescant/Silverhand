@@ -1,8 +1,8 @@
-"""One thread for every MLX call in the voice process (STT and TTS).
+"""One thread for every MLX call in the voice process (MiniCPM-o's hearing and speech).
 
 MLX isn't safe to drive from several threads at once, and asyncio.to_thread may run each call on a different
-thread. So everything MLX in this process goes through one single-worker executor. STT runs at the end of the
-user's turn and TTS runs while she speaks, so they rarely wait on each other.
+thread. So everything MLX in this process goes through one single-worker executor. Hearing runs at the end of
+the user's turn and speech runs while she replies, so they rarely wait on each other.
 """
 
 import asyncio

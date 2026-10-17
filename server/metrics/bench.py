@@ -1,7 +1,7 @@
 """Summarize per-stage latency from data/metrics/*.jsonl as p50/p90 (the `make bench` target).
 
-Each JSONL line is one turn: {"turn_id": ..., "stages": {"stt_final": 81.2, "llm_first_token": 240.5, ...}}
-with stage durations in milliseconds.
+Each JSONL line is one turn: {"ts": ..., "stages": {"voice_to_voice": 1613.0, "brain_ttft": 335.2, ...}}
+with stage durations in milliseconds (stage names: server/voice/session_log.py).
 """
 
 import json

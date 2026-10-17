@@ -4,12 +4,18 @@ version = "0.0.0"
 description = "Local embodied AR companion — Mac brain server"
 requires-python = "==3.12.*"
 dependencies = [
-    "mlx-lm>=0.31.3",
-    "mlx-vlm>=0.7.2",
-    "mlx-audio>=0.5.5",
-    "parakeet-mlx>=0.5.2",
+    "mlx>=0.32.2",
+    "mlx-vlm>=0.7.2",      # serves Gemma (the brain); runs MiniCPM-o (hearing + voice)
+    "mlx-audio>=0.5.5",    # StepAudio2 token2wav, MiniCPM-o's waveform decoder
     "pipecat-ai[silero,webrtc,runner]>=1.11.0",
-    "pydantic>=2.13",
+    "openai>=3.19",        # the brain client (OpenAI-compatible mlx_vlm.server)
+    "httpx>=0.28",
+    "huggingface-hub>=1.32",
+    "loguru>=0.7",
+    "numpy>=2.5",
+    "soundfile>=0.13",
+    "soxr>=1.0",
+    "pydantic>=2.13",      # data-channel schemas from M5
     "pyyaml>=6.0",
     "psutil>=7.2",
 ]

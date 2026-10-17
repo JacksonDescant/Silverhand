@@ -36,6 +36,7 @@ Architecture and model decisions, with the reasoning and sources behind each one
 | 17 | TTS candidates | Higgs TTS 3, Chatterbox-Turbo, Qwen3-TTS, CSM | Added **Fish Audio S2 Pro**, which has rich inline tags ([pause], [inhale], [chuckle], [low voice]…). Higgs moved to `bosonai/higgs-tts-3-4b`, and mlx-audio 0.5.5 needs a model-type override and a torch-free codec shim to load it (in `scripts/tts_bakeoff.py`). | Measured on the M5 Pro: Fish S2 Pro runs at 1.07× real time and can't stream, so it's too slow to be the live voice. Higgs runs at ~0.8× but doesn't stream yet in mlx-audio. |
 | 18 | Live TTS engine | Qwen3-TTS 1.7B Base | **Higgs TTS 3** (`tts.engine: higgs-tts-3`; Qwen3 remains a switch) | The user picked it blind (engine C) as the best sounding. It performs her emotion, laugh, sigh and pause markup, which the brain now passes through inline. mlx-audio doesn't stream Higgs, so `server/voice/higgs.py` decodes in rolling windows. With 8 frames of lookahead the output is identical to a one-shot decode (60 dB SNR). Cost: voice-to-voice median ~1.6 s (Qwen3: 0.7 s), and ~10 GB in the voice process. |
 | 19 | Her pace (2026-09-25) | Emotion tokens only; curious → Higgs `contemplation` | Pace per emotion as Higgs speed tokens (`tts.engines.higgs-tts-3.pace`); curious has no Higgs emotion | The user wanted her a little quicker, or paced by what she's saying. Measured on her voice (paired, 3 seeds × 4 lines): almost every Higgs emotion slows her (contemplation −20%, sadness −12%, helplessness −10%, affection/amusement/enthusiasm −7%); only bitterness speeds her up (+7%). She tags most replies, so live she ran slower than her own voice. The speed tokens are gentle: fast +3–8%, very_fast +12%, slow −10%, a little stronger when repeated per sentence; they don't move affection. Her replies from the 2026-09-24 session came out 10–42% quicker. |
+| 20 | Hearing and voice (2026-10-16) | Parakeet-TDT v2 STT; Higgs TTS 3 (Qwen3-TTS as a switch); a voice designed with Qwen3-TTS VoiceDesign | **MiniCPM-o 4.5** (`openbmb/MiniCPM-o-4_5`, Apache-2.0), converted to MLX 8-bit by `make models` and run in-process with mlx-vlm 0.7.2. It hears and voices her; **Gemma still writes every word**. The voice is a placeholder, MiniCPM's own default (`persona/voice/reference.wav`) | The user's call: MiniCPM-o for voice and senses, Gemma for the brain, a generic voice for now, and every old sample scrapped. Details in the 2026-10-16 section at the end. |
 
 **Estimated memory budget:** ~22–30 GB total, against a 45 GB cap.
 
@@ -91,3 +92,22 @@ These are estimates. M2 and M3 measure the real numbers.
 - Smart Turn v3.2: https://www.daily.co/blog/smart-turn-v3-2-handling-noisy-environments-and-short-responses/
 - Local macOS voice agents: https://github.com/kwindla/macos-local-voice-agents
 - PersonaPlex MLX: https://github.com/soniqo/speech-swift/blob/main/docs/models/personaplex.md
+
+## 2026-10-16 — MiniCPM-o 4.5 for hearing and voice (row 20)
+
+**Speech.** Teacher forcing: Gemma's reply is written into MiniCPM's assistant turn between `<|tts_bos|>` and `<|tts_eos|>`, and the speech head, conditioned on the LLM hidden states over those words, voices it. Her replies transcribed back matched Gemma's text word for word (WER 0, 5 replies, bf16/8-bit/4-bit). At 8-bit it generates ~510 speech tokens/s and the whole utterance at ~0.15× real time, so it isn't streamed: a reply goes out as its first sentence, then chunks up to 3× the last.
+
+**Hearing.** The model card's ASR prompt with the TTS template and thinking off gives 3% WER on the smoke clips, in ~0.48 s per utterance at 8-bit (bf16 0.78 s, 4-bit 0.32 s). Without the TTS template, half the clips came back as dataset IDs. The geometric mean token probability separates heard-right (0.81–0.97) from garbage (0.37–0.72), so it drives `unclear_below: 0.75`.
+
+**What didn't work.** Emotion and pace instructions moved delivery at random, so her markup isn't passed to the voice. Asking for a tone note while transcribing is ignored. A separate tone pass costs ~0.26 s and misread half the clips; it's deferred to M3.
+
+**Rejected.** llama.cpp-omni (Metal, streaming, duplex) has no teacher forcing, so MiniCPM's own Qwen3-8B would pick her words. The mlx-community 4/5-bit ports lack the speech weights.
+
+**Measured end to end** (`make voice-smoke`, fast brain): voice-to-voice median 1.97 s (1.2–2.8 s), no stalls mid-reply, her words vs Gemma's 0% WER. Memory: voice process 12.3 GB MLX peak + brain 15.8 GB, ~28 GB total.
+
+Sources:
+- Model card: https://huggingface.co/openbmb/MiniCPM-o-4_5
+- Paper: https://arxiv.org/abs/2604.27393
+- mlx-vlm MiniCPM-o support (speech out, non-streaming): https://github.com/Blaizzy/mlx-vlm/pull/2193
+- llama.cpp-omni (Metal, duplex, no teacher forcing): https://github.com/tc-mb/llama.cpp-omni
+- mlx-community port without speech weights: https://huggingface.co/mlx-community/MiniCPM-o-4_5-4bit

@@ -10,10 +10,17 @@ models/
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
+
+# Secrets and logs
+.env
+*.log
 
 # Model weights / caches that may land in the repo
 *.safetensors
 *.gguf
+*.onnx
+*.npz
 *.mlpackage/
 
 # Unity

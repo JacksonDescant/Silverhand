@@ -38,9 +38,9 @@ class Turn:
 
         stages = {
             "voice_to_voice": span(self.user_stopped, self.bot_started),
-            "endpointing": span(self.user_stopped, self.released),  # VAD wait + Smart Turn + STT
+            "endpointing": span(self.user_stopped, self.released),  # VAD wait + Smart Turn + hearing
             "brain_ttft": span(self.llm_start, self.llm_first_token),
-            "speech_start": span(self.llm_first_token, self.bot_started),  # first sentence + TTS first chunk
+            "speech_start": span(self.llm_first_token, self.bot_started),  # her first sentence, written then voiced
         }
         return {k: v for k, v in stages.items() if v is not None}
 

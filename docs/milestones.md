@@ -46,3 +46,28 @@ The fast brain already meets the M3 targets (p50 < 1.2 s, p90 < 1.8 s).
 - The brain is a custom Pipecat processor rather than Pipecat's LLM service. That keeps the M1 prompt and cache design.
 - STT is batch per utterance (SegmentedSTTService) rather than streaming. Parakeet is fast enough (~20 ms) that streaming would add complexity for nothing.
 - The emotion reference bank and filler clips move to M3, which needs them.
+
+## Hearing and voice move to MiniCPM-o 4.5 (2026-10-16)
+Pipeline: SmallWebRTC (Chrome) → MiniCPM-o hearing → Silero VAD + Smart Turn v3.2 → brain processor (Gemma) →
+MiniCPM-o voice (Gemma's exact words) → speaker. Decision and spike numbers: `docs/decisions.md` row 20.
+
+**Built:**
+- `server/voice/minicpm.py` (load, hear, teacher-forced speech), `hearing.py` (STT service), `speech.py` (TTS
+  service), and `aggregation.py` (first sentence, then growing chunks).
+- `make models` converts MiniCPM-o to MLX itself; the public ports lack the speech weights.
+- `make voice-smoke` now also checks for stalls mid-reply and transcribes her back against Gemma's text.
+
+**Removed:**
+- Code and tooling: Parakeet, Higgs TTS 3, Qwen3-TTS and VoiceDesign, the TTS bake-off and the voice-design tooling.
+- Weights: ~56 GB moved to the Trash, including the bf16 MiniCPM source and the unused 4-bit conversion.
+- Dependencies: `mlx-lm`, `parakeet-mlx`, and with them librosa.
+
+**Numbers** (`make voice-smoke`, fast brain):
+- Voice-to-voice median 1.97 s (1.2–2.8 s; was ~1.6 s with Higgs). Hearing adds ~0.3–0.5 s over Parakeet.
+- No stalls mid-reply. Her words vs Gemma's: 0% word error.
+- Memory ~28 GB.
+
+**Deviations from the plan:**
+- Kept the `UNCLEAR_MARKER` prefix instead of a new per-turn notes channel, because the tone note it was meant for
+  didn't pan out.
+- Her markup no longer reaches the voice. Emotion control is M3 work again.

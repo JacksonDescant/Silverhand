@@ -45,3 +45,9 @@ def models_dir() -> Path:
 def local_model_path(repo_id: str) -> Path:
     """Where scripts/download_models.py puts a Hugging Face repo."""
     return models_dir() / repo_id.split("/")[-1]
+
+
+def senses_model_dir() -> Path:
+    """The MLX conversion of the senses model, made by scripts/download_models.py."""
+    senses = load_config()["senses"]
+    return models_dir() / f"{senses['model'].split('/')[-1]}-mlx-{senses['bits']}bit"
