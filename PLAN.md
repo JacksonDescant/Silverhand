@@ -96,7 +96,7 @@ speech, holds the words exactly, and runs at ~0.15× real time. But it takes no 
 
 **Tasks**
 0. **Her real voice.** Done for now on 2026-10-16: EARS speaker p056 (`persona/voice/README.md`). Her pace is
-   `senses.speech.speed` (WSOLA, pitch kept; 1.3× ≈ 208 wpm).
+   `senses.speech.speed` (WSOLA, pitch kept; set to 1.2×, ≈ 192 wpm).
 1. **Audible emotion.** Find what actually moves MiniCPM's delivery. Measure each option (duration, pitch range,
    blind listening):
    - per-emotion reference clips of her voice, swapped in by `<emotion=…>`;

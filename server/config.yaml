@@ -47,7 +47,7 @@ senses:                              # MiniCPM-o 4.5 hears them and voices her; 
     affect_url: https://zenodo.org/api/records/6221127/files/w2v2-L-robust-12.6bc4a7fd-1.1.0.zip/content
   speech:
     chunk_growth: 3                  # first sentence alone, then chunks up to 3x the last (server/voice/aggregation.py)
-    speed: 1.3                       # her speaking rate, pitch kept (server/voice/pacing.py). p056 as is: ~160 wpm; 1.15: ~184; 1.3: ~208; 1.45: ~233
+    speed: 1.2                       # her speaking rate, pitch kept (server/voice/pacing.py). p056 as is: ~160 wpm; 1.15: ~184; 1.3: ~208; 1.45: ~233
 
 memory:
   backend: mem0                      # local mode, no Docker

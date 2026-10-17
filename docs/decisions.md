@@ -162,4 +162,4 @@ gaps. MiniCPM takes no speed instruction, so the audio is time-compressed with W
 - 1.45×: 233 wpm.
 
 Her words were heard back exactly at every speed. Speeding up the reference clip instead only reached 174–188 wpm.
-The default is 1.3×.
+The user set 1.2× (~192 wpm).
