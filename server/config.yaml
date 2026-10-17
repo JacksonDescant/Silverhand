@@ -38,7 +38,7 @@ senses:                              # MiniCPM-o 4.5 hears them and voices her; 
   bits: 8                            # 8: hearing ~0.48 s, peak ~13.7 GB. 4: ~0.32 s, ~9.4 GB. Same accuracy in the spike
   codec: mlx-community/Step-Audio-2-token2wav                  # speech tokens -> 24 kHz audio in the reference voice
   speech_tokenizer: mlx-community/CosyVoice2-0.5B-S3Tokenizer  # reads the reference clip for the codec
-  reference_voice: persona/voice/reference.wav                 # a placeholder: MiniCPM's own default voice
+  reference_voice: persona/voice/reference.wav                 # EARS speaker p056 (persona/voice/README.md)
   hearing:
     unclear_below: 0.75              # transcript confidence (geometric mean token prob) under this: "may have misheard"
     listen_for_sounds: true          # then ask MiniCPM whether they laughed, sighed or cried (+~0.3 s per turn)

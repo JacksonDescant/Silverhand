@@ -95,9 +95,8 @@ speech, holds the words exactly, and runs at ~0.15× real time. But it takes no 
 2026-10-16 spike, instructions like "say this amused" changed delivery at random, not in the asked direction.
 
 **Tasks**
-0. **Her real voice.** Replace the placeholder `persona/voice/reference.wav` (MiniCPM's default voice) with one
-   the user likes. Check the new voice with `make voice-smoke`: her words read back must still match Gemma's. The
-   user picks it; it is a persona decision.
+0. **Her real voice.** Done for now on 2026-10-16: EARS speaker p056 (`persona/voice/README.md`). If she still
+   sounds a little slow or robotic (the user's note on the first voice), try a longer or livelier clip of p056.
 1. **Audible emotion.** Find what actually moves MiniCPM's delivery. Measure each option (duration, pitch range,
    blind listening):
    - per-emotion reference clips of her voice, swapped in by `<emotion=…>`;

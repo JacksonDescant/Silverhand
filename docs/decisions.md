@@ -147,3 +147,8 @@ The standing rules tell her it's a reading of a voice, and that their words coun
 
 **Cost.** Voice-to-voice median 2.2 s, up from 1.97 s without it. About 1 GB more RAM in the voice process.
 `senses.hearing.listen_for_sounds: false` drops the 0.3 s sound question.
+
+**Her voice (2026-10-16, later).** The user wanted a real woman's recording, not a synthetic voice. 13 candidates
+came from EARS (Meta, CC BY-NC 4.0): women aged 18–25, native American English, recorded for speech research. Each
+voiced 4 of her lines through MiniCPM; all 13 kept the words exact, at 142–191 wpm. The user picked **p056** (166 wpm)
+and the other candidates were removed.
