@@ -60,12 +60,12 @@ def interleave_cues(pcm: bytes, start: int, length: int, cues: list[SpeechCueFra
 
 
 class MiniCPMSpeech(TTSService):
-    def __init__(self, *, voice: minicpm.Voice, heard: Callable[[], str], chunk_growth: float = 3.0, speed: float = 1.0,
-                 **kwargs):
+    def __init__(self, *, voice: minicpm.Voice, heard: Callable[[], str], chunk_growth: float = 3.0,
+                 first_chunk_min: int = 15, speed: float = 1.0, **kwargs):
         settings = TTSSettings(model="MiniCPM-o-4_5", voice="reference", language=Language.EN)
         super().__init__(push_start_frame=True, push_stop_frames=True, sample_rate=minicpm.SAMPLE_RATE,
                          settings=settings, **kwargs)
-        self._text_aggregator = GrowingChunkAggregator(growth=chunk_growth)
+        self._text_aggregator = GrowingChunkAggregator(growth=chunk_growth, first_min=first_chunk_min)
         self._voice = voice
         self._heard = heard  # what the reply in progress answers
         self._speed = speed  # her speaking rate, applied to the audio (pacing.py)

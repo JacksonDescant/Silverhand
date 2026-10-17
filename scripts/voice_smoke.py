@@ -97,7 +97,9 @@ class ReplyCapture(FrameProcessor):
         self.text, self.stalls = [], []
 
     def reply_finished(self) -> bool:
-        return self.last_audio is not None and time.perf_counter() - self.last_audio > QUIET_AFTER_REPLY_S
+        """Quiet for a while after her audio would have finished playing. A chunk's audio arrives all at once, so
+        counting from its arrival would end the turn while the next chunk is still being voiced."""
+        return self.last_audio is not None and time.perf_counter() - self.plays_until > QUIET_AFTER_REPLY_S
 
     async def bot_stopped(self) -> None:
         for d in (FrameDirection.UPSTREAM, FrameDirection.DOWNSTREAM):
