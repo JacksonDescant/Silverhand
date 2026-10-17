@@ -10,8 +10,9 @@ namespace Silverhand.Editor
 {
     /// <summary>
     /// Her body's animation setup (`make quest-animations`):
-    /// 1. copies the Mixamo downloads (docs/animations.md) from ~/SilverhandAnimations (or SILVERHAND_ANIMATIONS)
-    ///    into the project: YBot.fbx becomes the stand-in body, every other .fbx a clip;
+    /// 1. copies the Mixamo downloads (docs/animations.md) from client-unity/Imports/Mixamo (or SILVERHAND_ANIMATIONS)
+    ///    into Assets: YBot.fbx becomes the stand-in body, every other .fbx a clip. The drop folder sits outside
+    ///    Assets so Unity doesn't import the raw files with default settings first;
     /// 2. imports them as Humanoid, with the clips retargeted from Y Bot's avatar and moved in place (the NavMesh
     ///    agent moves her, not the animation);
     /// 3. builds Body.controller: locomotion, sitting, leaning, turns and idle fidgets on the base layer, talking
@@ -44,7 +45,7 @@ namespace Silverhand.Editor
         {
             var source = Environment.GetEnvironmentVariable("SILVERHAND_ANIMATIONS");
             if (string.IsNullOrEmpty(source))
-                source = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "SilverhandAnimations");
+                source = Path.GetFullPath(Path.Combine("Imports", "Mixamo"));  // relative to client-unity/
             if (!Directory.Exists(source))
                 throw new DirectoryNotFoundException($"no Mixamo downloads at {source} (docs/animations.md)");
 

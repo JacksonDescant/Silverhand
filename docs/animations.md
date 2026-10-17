@@ -12,8 +12,12 @@ is yours; Claude imports, sets up and wires everything after that.
 3. **Then each clip below:** Animations tab → search the term → pick the closest match (preview it on Y Bot) →
    Download with Format **FBX for Unity**, Skin **Without Skin**, Frames per second **30**, Keyframe Reduction
    **none**. For clips marked *in place*, tick **In Place** before downloading (if the clip has that box).
-4. Name each file as in the first column and put everything in `~/SilverhandAnimations/` (outside the repo). Tell
+4. Name each file as in the first column and put everything in `client-unity/Imports/Mixamo/` in the repo. Tell
    Claude when it's there.
+
+That folder is git-ignored: `make quest-animations` copies the files into `client-unity/Assets/`, and those copies
+are what get committed (Git LFS). It's outside `Assets/` so Unity doesn't import the raw files with its default
+settings first. Mixamo's terms don't allow redistributing the files, so keep the repo private while they're in it.
 
 If a search term finds nothing close, skip it and say which; nothing is blocked by one missing clip.
 
