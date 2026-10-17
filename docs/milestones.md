@@ -117,3 +117,18 @@ then confused her replies. That's now covered by a test.
 - The headset gets its token from Pipecat's runner (`POST /start`) instead of a custom endpoint.
 - The protocol's `scene` message is called `room`, and `pose` is the class `HeadPose`, so neither clashes with Unity
   types.
+
+## M5: the headset client and the transport check (2026-10-16)
+- `client-unity/` is created and configured entirely from the terminal: `make quest-setup`, `quest-scene`,
+  `quest-build`, `quest-install`, `quest-run`, `quest-logs`. Meta's Project Setup Tool fixes run from the scene
+  builder, so the user never had to open Unity.
+- Packages: Unity 6000.3.26f1, URP, OpenXR, Meta XR Core SDK / MRUK 207.0.1, LiveKit Unity SDK 2.1.0, uLipSync 3.1.5.
+- Runtime: the connection (session from `/start`, mic with echo cancellation, her voice on a spatial AudioSource,
+  data channel), the room reporter (Space Setup → anchor ids), the head-pose reporter, and a placeholder orb body
+  that carries out intents.
+- **The transport check passed on the Quest 3S** (`docs/transport-spike.md`): spatialized audio both ways, 0
+  self-interruptions in 16 turns, intents acted on. Voice-to-voice median 2.86 s.
+- From that session: "walk to the user" became a move, a move written as a gesture is now read as the move, and
+  repeated gestures are dropped (she shrugged 12 times in 16 turns).
+- Still open: the headset's playout delay (the voice meter is instrumented for the next session), the MetaHuman
+  (Phase 2), the motor layer with a humanoid stand-in (Phase 4), and the face (Phase 5).

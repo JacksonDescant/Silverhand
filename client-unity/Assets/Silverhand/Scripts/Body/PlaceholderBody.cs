@@ -36,6 +36,7 @@ namespace Silverhand.Body
         float _speakingSince = -1f;
         readonly Dictionary<string, int> _received = new();
         float _nextReport;
+        float _peakLevel;
         Vector3 _baseScale;
 
         void Start()
@@ -84,6 +85,12 @@ namespace Silverhand.Body
                 Status(_locomotion, IntentStatusStatus.Interrupted);
             switch (intent.Action)
             {
+                case IntentAction.WalkTo when target?.Kind == TargetKind.User:
+                    // "Come here": a spot about a metre in front of them.
+                    var user = head != null ? head : Camera.main.transform;
+                    var front = user.position + Vector3.ProjectOnPlane(user.forward, Vector3.up).normalized * 1.0f;
+                    Go(intent, new Vector3(front.x, 0f, front.z), BodyStatePosture.Standing, null);
+                    break;
                 case IntentAction.WalkTo when target?.Point != null:
                     Go(intent, new Vector3(target.Point.X, 0f, target.Point.Z), BodyStatePosture.Standing, null);
                     break;
@@ -151,6 +158,7 @@ namespace Silverhand.Body
             var bob = Time.time < _nodUntil ? Mathf.Sin((_nodUntil - Time.time) * Mathf.PI * 3.3f) * 0.04f : 0f;
             transform.position = Vector3.Lerp(transform.position, Floor + Vector3.up * (height + bob), Time.deltaTime * 6f);
             var level = _meter != null ? _meter.Level : 0f;
+            _peakLevel = Mathf.Max(_peakLevel, level);
             transform.localScale = _baseScale * (1f + Mathf.Clamp01(level * 4f) * 0.35f);
 
             if (_speakingSince >= 0f && level > 0.02f)
@@ -174,8 +182,10 @@ namespace Silverhand.Body
             {
                 _nextReport = Time.time + 10f;
                 if (_received.Count > 0)
-                    Debug.Log($"[Silverhand] received in the last 10 s: {string.Join(", ", _received)}");
+                    Debug.Log($"[Silverhand] received in the last 10 s: {string.Join(", ", _received)}; " +
+                              $"her voice peak level {_peakLevel:F3} (meter {(_meter != null ? "on" : "missing")})");
                 _received.Clear();
+                _peakLevel = 0f;
             }
         }
 

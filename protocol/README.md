@@ -25,7 +25,7 @@ The brain's reply is streamed as plain speech with inline tags. The model learns
 | Vocal | `laugh`, `chuckle`, `sigh`, `gasp` |
 | Emotion | `neutral`, `wry`, `warm`, `amused`, `irritated`, `tired`, `excited`, `sad`, `curious` |
 | Gesture | `shrug`, `nod`, `shake_head`, `wave`, `point` |
-| Move actions | `walk_to`, `sit_on`, `lean_on`. Targets must be anchor ids from the context block. |
+| Move actions | `walk_to`, `sit_on`, `lean_on`, `stand`. Targets are anchor ids from the context block, or `user` (`walk_to:user`: come over to them). A move written as a gesture is read as the move. |
 
 **Robustness rules** (the model will sometimes get the syntax wrong):
 
@@ -111,7 +111,7 @@ glance never cancels a walk:
 
 | Layer | Actions |
 |---|---|
-| locomotion | `walk_to`, `sit_on`, `lean_on`, `stand`, `turn_to`, `idle` |
+| locomotion | `walk_to` (an anchor, a point, or the user: the headset picks a spot ~1 m in front of them), `sit_on`, `lean_on`, `stand`, `turn_to`, `idle` |
 | gaze | `look_at` (with `duration` > 0 it's a glance; then her gaze returns to the user) |
 | gesture | `gesture` (`name`: shrug, nod, shake_head, wave, point…) |
 

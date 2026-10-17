@@ -239,3 +239,31 @@ def test_brain_marks_where_tags_fall_in_her_speech():
     asyncio.run(brain._push_events(events))
     cues = [(type(f.event).__name__, f.offset) for f in pushed if isinstance(f, TagCueFrame)]
     assert cues == [("Emotion", 0), ("Body", len("Fine. "))]  # the unknown [smirks] is dropped, not cued
+
+
+def test_come_here_and_moves_written_as_gestures():
+    world = room_world()
+    come, _ = from_tag(Body("move", "walk_to:them"), world)
+    assert (come.action, come.target.kind) == ("walk_to", "user")
+    assert from_tag(Body("move", "sit_on:user"), world) == (None, "can't sit_on the user")
+    sit, _ = from_tag(Body("gesture", "sit_on:couch_1"), world)
+    assert (sit.layer, sit.action, sit.target.anchor) == ("locomotion", "sit_on", "couch_1")
+    assert from_tag(Body("gesture", "shrug"), world)[0].layer == "gesture"
+
+
+def test_her_repeated_gestures_are_dropped():
+    import asyncio
+
+    from server.voice.body import BodyBridge, TagCueFrame
+
+    bridge = BodyBridge(world=room_world(), cfg=CFG)
+    pushed = []
+
+    async def push(frame, direction=None):
+        pushed.append(frame)
+
+    bridge.push_frame = push
+    for _ in range(3):
+        asyncio.run(bridge._tag(TagCueFrame(event=Body("gesture", "shrug"), offset=0)))
+    asyncio.run(bridge._tag(TagCueFrame(event=Body("gesture", "nod"), offset=0)))
+    assert [f.message["name"] for f in pushed] == ["shrug", "nod"]

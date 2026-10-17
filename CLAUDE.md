@@ -44,7 +44,7 @@ avatar intents   ◀─── data channel (JSON) ─────────  I
 Orchestration: **Pipecat** (Python).
 Transport:
 - **Browser dev client (M2–M4):** Pipecat **SmallWebRTC** with Pipecat's prebuilt client in Chrome, which provides echo cancellation.
-- **Headset:** decided by the **M4.5 transport spike**. LiveKit Unity SDK plus Pipecat `LiveKitTransport` and a local `livekit-server` comes first; Pipecat's WebSocket transport is the fallback. Pipecat has no Unity SDK, and `com.unity.webrtc` is deprecated.
+- **Headset:** LiveKit Unity SDK plus Pipecat `LiveKitTransport` and a local `livekit-server` (`make livekit`, `make headset`). It passed the headset check on 2026-10-16 (`docs/transport-spike.md`). Pipecat has no Unity SDK, and `com.unity.webrtc` is deprecated.
 
 ## Model choices (verify before installing)
 
@@ -57,7 +57,7 @@ Transport:
 | Reference voice | EARS speaker p056: a real woman, 18–25, recorded for speech research (CC BY-NC 4.0); `persona/voice/reference.wav`, see its README | — |
 | Object detection | YOLOE → CoreML + ByteTrack | — |
 | Memory | Mem0 (local mode) + Qdrant embedded + Qwen3-Embedding-0.6B (MLX); `data/companion.db` for episodes/diary/relationship summary | DIY SQLite (FTS5 + sqlite-vec) |
-| Headset transport | LiveKit Unity SDK 2.x + Pipecat `LiveKitTransport` + local `livekit-server` (pending M4.5 spike) | Pipecat WebSocket transport |
+| Headset transport | LiveKit Unity SDK 2.1 + Pipecat `LiveKitTransport` + local `livekit-server` (passed on the Quest 3S, 2026-10-16) | Pipecat WebSocket transport |
 | Avatar (free only) | **MetaHuman** (UE 5.8 on the Mac → face baked to ARKit shapes in Blender → Unity, LOD2–3; `docs/avatar-pipeline.md`) | MetaPerson Creator; Microsoft Rocketbox (MIT) |
 | Lip-sync (client) | uLipSync on her incoming voice audio | Server-generated, timestamped ARKit/viseme curves over the data channel |
 | Full-duplex | Watch-list only: MiniCPM-o duplex via llama.cpp-omni, but only MiniCPM's own LLM can drive it (PLAN.md M8) | — |

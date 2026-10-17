@@ -69,6 +69,7 @@ class BodyBridge(FrameProcessor):
         self.director = BodyDirector(world, self._outbox.append, cfg, log=lambda e: self._log({"by": "director", **e}))
         self._tick_task: asyncio.Task | None = None
         self._bot_speaking = False
+        self._last_gesture: dict[str, float] = {}  # her own gestures by name: when each last went out
         self.sent: list[dict] = []  # everything sent to the body, for scripts/body_smoke.py
 
     async def handle_client_message(self, message: dict) -> None:
@@ -131,8 +132,15 @@ class BodyBridge(FrameProcessor):
             logger.info(f"body: dropped tag: {dropped}")
             self._log({"by": "brain", "dropped": dropped})
             return
+        now = time.monotonic()
+        if isinstance(message, Intent) and message.layer == "gesture":
+            # In the first headset session she shrugged 12 times in 16 turns; a person doesn't.
+            if now - self._last_gesture.get(message.name, -1e9) < self._cfg["repeat_gesture_secs"]:
+                self._log({"by": "brain", "dropped": f"repeated {message.name}"})
+                return
+            self._last_gesture[message.name] = now
         if isinstance(message, Intent):
-            self.director.brain_intent(message, time.monotonic())
+            self.director.brain_intent(message, now)
         wire = to_wire(message)
         self._log({"by": "brain", **wire})
         self.sent.append(wire)

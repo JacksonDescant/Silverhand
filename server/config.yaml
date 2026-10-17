@@ -71,6 +71,7 @@ body:                                # her body on the headset (docs/m5-body.md)
   tick_secs: 0.2                     # how often the director looks at the conversation and the room (server/body/director.py)
   brain_look_secs: 3.0               # <look=couch_1> holds this long, then her gaze returns to them
   brain_move_lock_secs: 120          # after she moves herself by tag, the director leaves her where she put herself
+  repeat_gesture_secs: 20            # the same gesture of hers again within this is dropped (she shrugged 12x in 16 turns)
   gaze:
     think_away_chance: 0.6           # she looks up and away while working out what to say...
     think_away_secs: 1.2             # ...and back when she starts speaking

@@ -1,7 +1,8 @@
 """Her tags (server/brain/tags.py) as messages for the body (server/protocol/messages.py).
 
-Tags name things in the room by anchor id. Anything she names that isn't in the room is dropped, with the reason,
-so a made-up "couch_2" never reaches the headset.
+Tags name things in the room by anchor id, or the user ("user", "them", "you"). Anything she names that isn't in
+the room is dropped, with the reason, so a made-up "couch_2" never reaches the headset. A move written as a gesture
+(`<gesture=sit_on:couch_1>`, seen in the first headset session) is read as the move it is.
 """
 
 import itertools
@@ -12,7 +13,9 @@ from server.protocol.messages import Emotion as EmotionMessage
 from server.protocol.messages import Intent, Target
 
 MOVE_ACTIONS = ("walk_to", "sit_on", "lean_on", "stand")
-MOVE_ALIASES = {"stand_up": "stand", "get_up": "stand", "go_to": "walk_to", "sit": "sit_on", "lean": "lean_on"}
+MOVE_ALIASES = {"stand_up": "stand", "get_up": "stand", "go_to": "walk_to", "sit": "sit_on", "lean": "lean_on",
+                "come_to": "walk_to", "approach": "walk_to"}
+USER_WORDS = ("user", "them", "you", "me")
 
 _ids = itertools.count(1)
 
@@ -32,10 +35,12 @@ def from_tag(event: Body | Emotion | Vocal, world: WorldState,
         return EmotionMessage(name=event.name), ""
     if isinstance(event, Vocal):  # a laugh or sigh shows in the body even though the voice doesn't perform it
         return Intent(id=next_id("b"), layer="gesture", action="gesture", name=event.name, source="brain"), ""
+    if event.kind == "gesture" and _is_move(event.value):
+        event = Body("move", event.value)
     if event.kind == "gesture":
         return Intent(id=next_id("b"), layer="gesture", action="gesture", name=event.value, source="brain"), ""
     if event.kind == "look":
-        if event.value in ("user", "them", "you"):
+        if event.value in USER_WORDS:
             return Intent(id=next_id("b"), layer="gaze", action="look_at", target=Target(kind="user"),
                           source="brain"), ""
         if not (target := _anchor_target(world, event.value)):
@@ -51,6 +56,11 @@ def from_tag(event: Body | Emotion | Vocal, world: WorldState,
             if world.body and world.body.posture == "standing":
                 return None, "already standing"
             return Intent(id=next_id("b"), layer="locomotion", action="stand", source="brain"), ""
+        if anchor_id in USER_WORDS:  # "come here": the headset picks a spot in front of them
+            if action != "walk_to":
+                return None, f"can't {action} the user"
+            return Intent(id=next_id("b"), layer="locomotion", action="walk_to", target=Target(kind="user"),
+                          source="brain"), ""
         if not (target := _anchor_target(world, anchor_id)):
             return None, f"move target {anchor_id!r} isn't in the room"
         body = world.body
@@ -58,3 +68,8 @@ def from_tag(event: Body | Emotion | Vocal, world: WorldState,
             return None, f"already {body.posture} on {anchor_id}"
         return Intent(id=next_id("b"), layer="locomotion", action=action, target=target, source="brain"), ""
     return None, f"unknown body tag {event.kind!r}"
+
+
+def _is_move(value: str) -> bool:
+    action = MOVE_ALIASES.get(value.partition(":")[0], value.partition(":")[0])
+    return action in MOVE_ACTIONS and (":" in value or action == "stand")
