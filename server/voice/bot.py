@@ -50,7 +50,7 @@ from server.config import load_config, local_model_path, repo_path, senses_model
 from server.voice import minicpm, mlx_thread
 from server.voice.body import BodyBridge
 from server.voice.brain import BrainProcessor, GreetFrame
-from server.voice.hearing import MiniCPMHearing
+from server.voice.hearing import Hearing, load_parakeet, minicpm_ears, parakeet_ears
 from server.voice.speech import MiniCPMSpeech
 from server.voice.tone import AffectModel, Tone
 
@@ -76,6 +76,23 @@ def load_voice() -> minicpm.Voice:
         speech_tokenizer_dir=local_model_path(senses["speech_tokenizer"])))
 
 
+def ears() -> dict:
+    """The configured transcriber (senses.hearing.engine) as Hearing's arguments."""
+    hearing = load_config()["senses"]["hearing"]
+    engine = hearing["engine"]
+    if engine == "parakeet":
+        model_dir = local_model_path(hearing["parakeet"]["model"])
+        if not model_dir.exists():
+            sys.exit(f"{model_dir} is missing: run `make models`")
+        return {"ears": parakeet_ears(load_parakeet(model_dir)), "engine": "parakeet-tdt-0.6b-v2",
+                "unclear_below": hearing["parakeet"]["unclear_below"]}
+    if engine == "minicpm":
+        model, processor = load_senses()
+        return {"ears": minicpm_ears(model, processor, hearing["minicpm"]["listen_for_sounds"]), "engine": "MiniCPM-o-4_5",
+                "unclear_below": hearing["minicpm"]["unclear_below"]}
+    sys.exit(f"unknown senses.hearing.engine {engine!r}: parakeet or minicpm")
+
+
 @lru_cache(maxsize=1)
 def load_affect() -> AffectModel | None:
     model_dir = repo_path(load_config()["senses"]["tone"]["affect_model"])
@@ -89,7 +106,7 @@ def load_affect() -> AffectModel | None:
 class VoiceStages:
     """Everything between audio in and audio out. The browser bot and scripts/voice_smoke.py share it."""
 
-    hearing: MiniCPMHearing
+    hearing: Hearing
     user_agg: FrameProcessor
     brain: BrainProcessor
     body: BodyBridge
@@ -103,10 +120,7 @@ class VoiceStages:
 
 def build_stages() -> VoiceStages:
     cfg = load_config()
-    model, processor = load_senses()
-    hearing = MiniCPMHearing(model=model, processor=processor, unclear_below=cfg["senses"]["hearing"]["unclear_below"],
-                             tone=Tone(load_affect()),  # their usual is learned per session
-                             listen_for_sounds=cfg["senses"]["hearing"]["listen_for_sounds"])
+    hearing = Hearing(**ears(), tone=Tone(load_affect()))  # their usual is learned per session
     world = WorldState()
     brain = BrainProcessor(
         client=BrainClient(),
@@ -229,6 +243,7 @@ def main() -> None:
     logger.info("loading MiniCPM-o…")
     load_voice()  # cached: every session shares it
     load_affect()
+    ears()  # loads the transcriber now rather than on the first connect
     if not headset and "-t" not in sys.argv and "--transport" not in sys.argv:
         sys.argv += ["-t", "webrtc"]  # browser only; the headset mode serves both
     if "--host" not in sys.argv:

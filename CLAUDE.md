@@ -23,7 +23,7 @@ A virtual AI person in the spirit of Johnny Silverhand (Cyberpunk 2077) or Joi (
 ```
 Quest 3S / glasses (Unity client)                    MacBook Pro (Python server)
 ─────────────────────────────────                    ───────────────────────────
-mic audio        ──── WebRTC audio ────────────────▶ VAD (Silero) → Smart Turn v3.2 → hearing (MiniCPM-o 4.5, per utterance)
+mic audio        ──── WebRTC audio ────────────────▶ VAD (Silero) → Smart Turn v3.2 → hearing (Parakeet v2; MiniCPM-o switchable)
 passthrough frames ── video / keyframes (1–5 fps) ─▶ Detector (YOLOE CoreML) / MiniCPM-o sight notes (M6) / brain vision on demand
 head pose, gaze, ─── data channel (JSON) ─────────▶ World state
 scene labels                                               │
@@ -51,7 +51,8 @@ Transport:
 | Layer | Primary | Fallback |
 |---|---|---|
 | Brain + vision | Toggle `brain.profile` (or `make server BRAIN=…`): **fast** is Gemma 4 26B-A4B Heretic 4-bit (default); **dense** is Gemma 4 31B QAT Heretic 4-bit plus its MTP drafter. Both are uncensored, keep vision, and are served by `mlx_vlm.server` (`APC_ENABLED=1`). | Only if both disappoint: stock Gemma 4 QAT 4-bit, Qwen3.6-35B-A3B 4-bit (thinking off), Gryphe StyleTune-V2. oMLX as alternate server. |
-| Senses: hearing + voice | **MiniCPM-o 4.5** (`openbmb/MiniCPM-o-4_5`, Apache-2.0), converted by `make models` to MLX 8-bit and run in-process with mlx-vlm. It transcribes each utterance. It voices Gemma's replies by teacher forcing, so it never writes a word of its own. StepAudio2 token2wav renders the audio. | OpenBMB VoxCPM2 (mlx-audio) for the voice only |
+| Senses: voice | **MiniCPM-o 4.5** (`openbmb/MiniCPM-o-4_5`, Apache-2.0), converted by `make models` to MLX 8-bit and run in-process with mlx-vlm. It voices Gemma's replies by teacher forcing, so it never writes a word of its own. StepAudio2 token2wav renders the audio. | OpenBMB VoxCPM2 (mlx-audio) |
+| Senses: hearing | **Parakeet-TDT v2** (`mlx-community/parakeet-tdt-0.6b-v2`, parakeet-mlx), ~40 ms per utterance; `senses.hearing.engine: parakeet` (since 2026-10-17, for speed) | MiniCPM-o 4.5 (`engine: minicpm`, ~0.5 s; can also hear laughs/sighs) |
 | VAD / turn-taking | Silero VAD + Pipecat Smart Turn v3.2 (`LocalSmartTurnAnalyzerV3`, CPU) | — |
 | Tone of voice | Sound cues from MiniCPM-o (laughing/sighing/crying), plus prosody and audeering wav2vec2 arousal/valence (ONNX, CPU) against the user's own baseline, as a `their voice` context note | — |
 | Reference voice | EARS speaker p056: a real woman, 18–25, recorded for speech research (CC BY-NC 4.0); `persona/voice/reference.wav`, see its README | — |
@@ -72,7 +73,7 @@ These were chosen in September 2026 and revised on 2026-09-24 and 2026-10-16; se
 - **Meta Avatars SDK** has reached end-of-feature (v40 is the final release).
 - **Meta Audio To Expression** reads only the headset microphone and can't lip-sync her voice.
 - **`com.unity.webrtc`** is deprecated, breaks on Unity 6.4+, and the Android XR glasses need Unity 6.5+.
-- **Separate TTS and STT models (dropped 2026-10-16).** Higgs TTS 3, Qwen3-TTS (plus VoiceDesign) and Parakeet were replaced by MiniCPM-o 4.5.
+- **Separate TTS models (dropped 2026-10-16).** Higgs TTS 3 and Qwen3-TTS (plus VoiceDesign) were replaced by MiniCPM-o 4.5. Parakeet was dropped too, then came back for hearing on 2026-10-17 (decisions row 26).
 - **mlx-community MiniCPM-o 4.5 ports (4/5-bit).** They were converted without the speech weights, so they only understand. Convert `openbmb/MiniCPM-o-4_5` with the current mlx-vlm (`make models` does this).
 - **Emotion or pace instructions to MiniCPM-o.** With teacher-forced speech they nudge delivery at random rather than in the asked direction.
 - **PersonaPlex-7B (MLX).** 8-bit runs slower than real time on an M2 Max, which has more memory bandwidth than an M5 Pro; 4-bit is garbled; only preset voices. Re-evaluate when a full-duplex MLX model runs below 0.7× real time and supports a custom voice.

@@ -12,6 +12,7 @@ It reports, per turn:
 - every intent and emotion, with when it arrived relative to the start of her voice;
 - what the director did while it was talking (gaze, nods).
 Timings go to data/metrics/body-smoke.jsonl. Needs `make server` and `make livekit` running.
+`--recorded` speaks the voice smoke test's recorded lines (a real voice) instead of the synthesized ones.
 """
 
 import asyncio
@@ -60,6 +61,18 @@ ROOM = Room(anchors=[
            yaw=90),
     Anchor(id="floor_1", label="floor", center=Vec3(x=0, y=0, z=1.5), size=Vec3(x=6, y=0, z=5), yaw=0),
 ])
+
+
+def recorded_clips() -> tuple[list[str], list[np.ndarray]]:
+    """`--recorded`: the voice smoke test's lines in a real man's voice (data/voice-smoke/). Smart Turn hears real
+    speech end the way it hears yours; it hears the synthesized lines as unfinished and waits out the full
+    turn.smart_turn.max_silence_secs, which hides how fast hearing is."""
+    from scripts.voice_smoke import USER_LINES
+
+    paths = [repo_path("data/voice-smoke") / f"user-{i}.wav" for i in range(len(USER_LINES))]
+    if not all(p.exists() for p in paths):
+        raise SystemExit("no recorded clips in data/voice-smoke/: run `make voice-smoke` once")
+    return USER_LINES, [sf.read(p, dtype="int16")[0] for p in paths]
 
 
 def user_clips() -> list[np.ndarray]:
@@ -226,7 +239,7 @@ def report_window(headset: FakeHeadset, start: float, end: float, voice_at: floa
     return lines
 
 
-async def run(base: str, clips: list[np.ndarray]) -> bool:
+async def run(base: str, lines: list[str], clips: list[np.ndarray]) -> bool:
     session = httpx.post(f"{base}/start", json={"transport": "livekit"}, timeout=10).json()
     headset = FakeHeadset()
     joined = time.perf_counter()
@@ -237,7 +250,7 @@ async def run(base: str, clips: list[np.ndarray]) -> bool:
     print("\n".join(report_window(headset, joined, (last or time.perf_counter()) + QUIET_AFTER_REPLY_S, first)))
 
     latencies = []
-    for line, clip in zip(LINES, clips):
+    for line, clip in zip(lines, clips):
         started = time.perf_counter()
         ended = await headset.speak(clip)
         first, last = await headset.silence_until_reply_ends(ended)
@@ -281,11 +294,11 @@ def main() -> None:
         httpx.get(f"http://{host}:{port}", timeout=2)
     except httpx.HTTPError:
         raise SystemExit(f"no LiveKit server at {host}:{port}: run `make livekit` in another terminal")
-    clips = user_clips()
+    lines, clips = recorded_clips() if "--recorded" in sys.argv else (LINES, user_clips())
     base = f"http://{host}:{cfg['port']}"
     proc = None if bot_running(base) else start_bot(base)
     try:
-        ok = asyncio.run(run(base, clips))
+        ok = asyncio.run(run(base, lines, clips))
     finally:
         if proc:
             proc.terminate()

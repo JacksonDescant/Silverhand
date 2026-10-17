@@ -1,7 +1,7 @@
 """Download model weights into models/<repo-name>/ inside the repo, so nothing lands in ~/.cache.
 
 Usage:
-    uv run python -m scripts.download_models            # every configured model (brains, senses)
+    uv run python -m scripts.download_models            # every configured model (brains, senses, Parakeet)
     uv run python -m scripts.download_models <repo-id>  # any specific repo
 
 The senses model (MiniCPM-o) is converted to MLX at the configured bit width. The mlx-community conversions
@@ -82,4 +82,5 @@ if __name__ == "__main__":
                 if repo:
                     brain(repo)
         senses()
+        download(load_config()["senses"]["hearing"]["parakeet"]["model"])
         affect()

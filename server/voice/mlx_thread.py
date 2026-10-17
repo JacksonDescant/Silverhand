@@ -16,7 +16,18 @@ T = TypeVar("T")
 
 @lru_cache(maxsize=1)
 def executor() -> ThreadPoolExecutor:
-    return ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx")
+    return ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx", initializer=_limit_cache)
+
+
+def _limit_cache() -> None:
+    """Cap MLX's buffer cache (freed GPU buffers it keeps for reuse). Uncapped, it grows with every
+    differently-sized utterance and reply: 8.8 GB after two replies, and 50 GB within one headset session on
+    2026-10-17, which pushed the brain into swap and replies to 4-14 s. Active memory stayed at 12.3 GB."""
+    import mlx.core as mx
+
+    from server.config import load_config
+
+    mx.set_cache_limit(int(load_config()["senses"]["mlx_cache_gb"] * 2**30))
 
 
 def run_sync(fn: Callable[..., T], *args: Any) -> T:

@@ -36,12 +36,18 @@ turn:
 senses:                              # MiniCPM-o 4.5 hears them and voices her; it never writes her words (docs/decisions.md)
   model: openbmb/MiniCPM-o-4_5       # Apache-2.0; `make models` converts it to MLX: models/MiniCPM-o-4_5-mlx-<bits>bit
   bits: 8                            # 8: hearing ~0.48 s, peak ~13.7 GB. 4: ~0.32 s, ~9.4 GB. Same accuracy in the spike
+  mlx_cache_gb: 2                    # cap on MLX's buffer cache in the voice process; uncapped it reached 50 GB in one session
   codec: mlx-community/Step-Audio-2-token2wav                  # speech tokens -> 24 kHz audio in the reference voice
   speech_tokenizer: mlx-community/CosyVoice2-0.5B-S3Tokenizer  # reads the reference clip for the codec
   reference_voice: persona/voice/reference.wav                 # EARS speaker p056 (persona/voice/README.md)
-  hearing:
-    unclear_below: 0.75              # transcript confidence (geometric mean token prob) under this: "may have misheard"
-    listen_for_sounds: false         # ask MiniCPM whether they laughed, sighed or cried (+~0.3 s per turn). Off since 2026-10-17: the user chose speed
+  hearing:                           # who transcribes them (server/voice/hearing.py); MiniCPM-o voices her either way
+    engine: parakeet                 # parakeet: ~20 ms per utterance (since 2026-10-17, for speed) | minicpm: ~0.5 s
+    parakeet:
+      model: mlx-community/parakeet-tdt-0.6b-v2   # English-only: v3 (multilingual) heard a lone "okay" as Russian "Окей"
+      unclear_below: 0.5             # sentence confidence (geometric mean token prob) under this: "may have misheard"
+    minicpm:
+      unclear_below: 0.75
+      listen_for_sounds: false       # also ask whether they laughed, sighed or cried (+~0.3 s per turn). Off since 2026-10-17
   tone:                              # how they sound compared with their usual (server/voice/tone.py), on the CPU
     affect_model: models/w2v2-L-robust-12   # audeering wav2vec2, arousal/valence/dominance; CC BY-NC-SA 4.0
     affect_url: https://zenodo.org/api/records/6221127/files/w2v2-L-robust-12.6bc4a7fd-1.1.0.zip/content

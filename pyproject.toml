@@ -7,6 +7,7 @@ dependencies = [
     "mlx>=0.32.2",
     "mlx-vlm>=0.7.2",      # serves Gemma (the brain); runs MiniCPM-o (hearing + voice)
     "mlx-audio>=0.5.5",    # StepAudio2 token2wav, MiniCPM-o's waveform decoder
+    "parakeet-mlx>=0.5.3", # hearing: Parakeet-TDT v2, ~20 ms per utterance (senses.hearing.engine)
     "pipecat-ai[silero,webrtc,runner,livekit]>=1.11.0",  # livekit: the headset transport (M5)
     "openai>=3.19",        # the brain client (OpenAI-compatible mlx_vlm.server)
     "httpx>=0.28",

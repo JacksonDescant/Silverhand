@@ -6,7 +6,9 @@ The cap is about 45 GB resident for the full server stack. Measure with every mo
 |---|---|---|---|
 | Brain, **fast** profile (`mlx_vlm.server`) | gemma-4-26B-A4B-it-heretic-4bit | 15.5–15.8 GB RSS, including the in-memory prefix cache | 2026-10-16 |
 | Brain, **dense** profile | gemma-4-31B-it-qat-uncensored-heretic-mlx-vlm-4Bit + MTP drafter | 19.4 GB RSS | 2026-09-24 |
-| Voice process: hearing + voice | MiniCPM-o-4_5-mlx-8bit + StepAudio2 token2wav + S3 tokenizer | 12.3 GB peak (MLX), 10.7 GB active after load | 2026-10-16 |
+| Voice process: her voice | MiniCPM-o-4_5-mlx-8bit + StepAudio2 token2wav + S3 tokenizer | 11.1 GB active; 12.7 GB peak while speaking | 2026-10-17 |
+| Voice process: hearing | parakeet-tdt-0.6b-v2 (parakeet-mlx) | +1.2 GB active | 2026-10-17 |
+| Voice process: MLX buffer cache | capped by `senses.mlx_cache_gb` | 2 GB (uncapped it reached 50 GB in one session) | 2026-10-17 |
 | Voice process: tone of voice (CPU) | w2v2-L-robust-12 ONNX (audeering) | ~1 GB RSS | 2026-10-16 |
 | (alternative) MiniCPM-o 4-bit | MiniCPM-o-4_5-mlx-4bit | ~9.4 GB peak (MLX) | 2026-10-16 |
 | Headset transport (`make livekit`) | livekit-server 1.13.10 (native, Homebrew) | 64 MB RSS | 2026-10-16 |

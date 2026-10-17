@@ -1,17 +1,23 @@
-"""MiniCPM-o hearing as a Pipecat STT service.
+"""Hearing them, as a Pipecat STT service.
 
 Pipecat's SegmentedSTTService buffers audio between VAD start and stop, then hands over the whole utterance as
-16 kHz mono PCM. MiniCPM transcribes it in ~0.5 s (server/voice/minicpm.py), then listens for a laugh, sigh or
-cry (~0.3 s). Meanwhile the CPU measures their tone of voice against their usual (server/voice/tone.py).
-Sounds become inline cues ("(laughing) no way"). The rest becomes a note the brain drains each turn into the
-`their voice` field of its context, only when something stood out.
+16 kHz mono PCM. Who transcribes it is `senses.hearing.engine`:
+- parakeet (the default since 2026-10-17): Parakeet-TDT v2 on MLX, ~20 ms per utterance, English only.
+- minicpm: MiniCPM-o (server/voice/minicpm.py), ~0.5 s. It can also listen for a laugh, sigh or cry
+  (~0.3 s more, `senses.hearing.minicpm.listen_for_sounds`); sounds become inline cues ("(laughing) no way").
+MiniCPM-o voices her either way. Meanwhile the CPU measures their tone of voice against their usual
+(server/voice/tone.py); that becomes a note the brain drains each turn into the `their voice` field of its
+context, only when something stood out.
 
-When MiniCPM isn't confident, the transcript gets UNCLEAR_MARKER in front. The brain processor strips the marker
-and tells Gemma it may have misheard, so she can say "sorry, what?" instead of answering garbage.
+When the transcriber isn't confident, the transcript gets UNCLEAR_MARKER in front. The brain processor strips the
+marker and tells Gemma it may have misheard, so she can say "sorry, what?" instead of answering garbage. Both
+engines score confidence the same way: the geometric mean of the transcript's token probabilities.
 """
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
+from functools import lru_cache
+from pathlib import Path
 
 import numpy as np
 from loguru import logger
@@ -24,22 +30,48 @@ from pipecat.utils.time import time_now_iso8601
 from server.voice import minicpm, mlx_thread
 from server.voice.tone import Reading, Tone
 
-UNCLEAR_MARKER = "\u2047 "  # DOUBLE QUESTION MARK, which never occurs in real transcripts
+UNCLEAR_MARKER = "⁇ "  # DOUBLE QUESTION MARK, which never occurs in real transcripts
+
+# Audio (float32, 16 kHz) -> (what they said, a sound they made or None). Called on the MLX thread.
+Ears = Callable[[np.ndarray], tuple[minicpm.Heard, str | None]]
 
 
-def _hear(model, processor, audio: np.ndarray, listen: bool) -> tuple[minicpm.Heard, str | None]:
-    heard = minicpm.hear(model, processor, audio)
-    return heard, minicpm.listen(model, processor, audio) if listen and heard.text else None
+def minicpm_ears(model, processor, listen_for_sounds: bool) -> Ears:
+    def hear(audio: np.ndarray) -> tuple[minicpm.Heard, str | None]:
+        heard = minicpm.hear(model, processor, audio)
+        sound = minicpm.listen(model, processor, audio) if listen_for_sounds and heard.text else None
+        return heard, sound
+
+    return hear
 
 
-class MiniCPMHearing(SegmentedSTTService):
-    def __init__(self, *, model, processor, unclear_below: float, tone: Tone | None = None,
-                 listen_for_sounds: bool = True, **kwargs):
-        settings = STTSettings(model="MiniCPM-o-4_5", language=Language.EN)
+@lru_cache(maxsize=1)
+def load_parakeet(model_dir: Path):
+    """Loaded once per process and shared by every session."""
+    from parakeet_mlx import from_pretrained
+
+    return mlx_thread.run_sync(from_pretrained, str(model_dir))
+
+
+def parakeet_ears(model) -> Ears:
+    import mlx.core as mx
+    from parakeet_mlx.audio import get_logmel
+
+    def hear(audio: np.ndarray) -> tuple[minicpm.Heard, str | None]:
+        result = model.generate(get_logmel(mx.array(audio), model.preprocessor_config))[0]
+        confidence = min((s.confidence for s in result.sentences), default=1.0)
+        return minicpm.Heard(result.text.strip(), confidence), None
+
+    return hear
+
+
+class Hearing(SegmentedSTTService):
+    def __init__(self, *, ears: Ears, engine: str, unclear_below: float, tone: Tone | None = None, **kwargs):
+        settings = STTSettings(model=engine, language=Language.EN)
         super().__init__(sample_rate=minicpm.HEARING_RATE, ttfs_p99_latency=1.0, settings=settings, **kwargs)
-        self._model, self._processor = model, processor
+        self._ears = ears
         self._unclear_below = unclear_below
-        self._tone, self._listen = tone, listen_for_sounds
+        self._tone = tone
         self._readings: list[Reading] = []  # since the brain last took them
 
     @property
@@ -55,7 +87,7 @@ class MiniCPMHearing(SegmentedSTTService):
         await self.start_processing_metrics()
         x = np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768.0
         measuring = asyncio.create_task(asyncio.to_thread(self._tone.measure, x)) if self._tone else None
-        heard, sound = await mlx_thread.run(_hear, self._model, self._processor, x, self._listen)
+        heard, sound = await mlx_thread.run(self._ears, x)
         measured = await measuring if measuring else None
         await self.stop_processing_metrics()
         if not heard.text:
