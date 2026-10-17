@@ -11,5 +11,5 @@ committed.
   - `Meshes/SilverhandAvatar.fbx`: face, body and clothes (shirt and shorts) as skinned meshes, LOD0-3.
   - `Grooms/Hair/`: the bun's hair cards, two groups at LOD0-4, and the low "helmet" meshes at LOD5-7.
   - `Grooms/Eyebrows/`: eyebrow cards, LOD0-4.
-  - `Grooms/Textures/`: `Hair_S_Updo_CardsAtlas_Attribute.png` (R = strand coverage, G/B = strand direction).
+  - `Grooms/Textures/`: the hair and eyebrow card atlases (`*_CardsAtlas_Attribute.png`: R = strand coverage, G/B = strand direction).
   - `_unused/`: Unreal's `.T3D` text dumps of the grooms (they name where the shared textures live).
