@@ -94,6 +94,11 @@ namespace Silverhand.Editor
                 agent.stoppingDistance = 0.05f;
                 agent.obstacleAvoidanceType = ObstacleAvoidanceType.LowQualityObstacleAvoidance;
                 navigation.Agents = new List<NavMeshAgent> { agent };
+                // URP materials of our own: Mixamo's embedded ones may not convert and would render pink.
+                foreach (var renderer in her.GetComponentsInChildren<SkinnedMeshRenderer>())
+                    renderer.sharedMaterial = renderer.name.Contains("Joint")
+                        ? LitMaterial("StandInJoints", new Color(0.18f, 0.19f, 0.22f), 0.5f)
+                        : LitMaterial("StandInSurface", new Color(0.82f, 0.84f, 0.88f), 0.35f);
                 var mouth = new GameObject("Voice").transform;
                 mouth.SetParent(animator.GetBoneTransform(HumanBodyBones.Head), false);
                 mouth.localPosition = new Vector3(0f, 0.06f, 0.08f);
@@ -179,6 +184,22 @@ namespace Silverhand.Editor
             for (var pass = 0; pass < 2; pass++)  // some fixes enable others
                 fixTasks.Invoke(null, new object[] { BuildTargetGroup.Android, null, changed, true, null, false });
             Debug.Log("[Silverhand] Meta Project Setup Tool fixes applied");
+        }
+
+        static Material LitMaterial(string name, Color color, float smoothness)
+        {
+            Directory.CreateDirectory(MaterialDir);
+            var path = $"{MaterialDir}/{name}.mat";
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null)
+            {
+                material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                AssetDatabase.CreateAsset(material, path);
+            }
+            material.SetColor("_BaseColor", color);
+            material.SetFloat("_Smoothness", smoothness);
+            EditorUtility.SetDirty(material);
+            return material;
         }
 
         static Material OrbMaterial()

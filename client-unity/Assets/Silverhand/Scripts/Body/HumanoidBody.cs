@@ -58,7 +58,6 @@ namespace Silverhand.Body
         VoiceMeter _meter;
         int _talkingLayer = -1;
         float _talkWeight;
-        float _nextTalkSwap;
 
         Intent _locomotion;
         Coroutine _routine;
@@ -440,11 +439,8 @@ namespace Silverhand.Body
             var target = level > 0.015f && _posture != BodyStatePosture.Walking ? 0.6f : 0f;
             _talkWeight = Mathf.MoveTowards(_talkWeight, target, Time.deltaTime * (target > _talkWeight ? 3f : 1.2f));
             _anim.SetLayerWeight(_talkingLayer, _talkWeight);
-            if (Time.time >= _nextTalkSwap)
-            {
-                _nextTalkSwap = Time.time + Random.Range(6f, 11f);
-                _anim.SetFloat(TalkVariantId, Random.value < 0.5f ? 0f : 1f);
-            }
+            // Talking clip 2 is the seated one (Editor/BodyAnimation.cs): her upper body talks the way she's sitting.
+            _anim.SetFloat(TalkVariantId, _posture == BodyStatePosture.Sitting ? 1f : 0f, 0.3f, Time.deltaTime);
         }
 
         void Fidget(bool moving)

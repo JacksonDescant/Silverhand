@@ -12,8 +12,9 @@ is yours; Claude imports, sets up and wires everything after that.
 3. **Then each clip below:** Animations tab → search the term → pick the closest match (preview it on Y Bot) →
    Download with Format **FBX for Unity**, Skin **Without Skin**, Frames per second **30**, Keyframe Reduction
    **none**. For clips marked *in place*, tick **In Place** before downloading (if the clip has that box).
-4. Name each file as in the first column and put everything in `client-unity/Imports/Mixamo/` in the repo. Tell
-   Claude when it's there.
+4. Put everything in `client-unity/Imports/Mixamo/` in the repo, and tell Claude when it's there. Mixamo's own
+   names (`YBot@Breathing Idle.fbx`) are fine: the importer maps them to the names in the first column
+   (`BodyAnimation.MixamoNames`).
 
 That folder is git-ignored: `make quest-animations` copies the files into `client-unity/Assets/`, and those copies
 are what get committed (Git LFS). It's outside `Assets/` so Unity doesn't import the raw files with its default
@@ -44,7 +45,7 @@ If a search term finds nothing close, skip it and say which; nothing is blocked 
 | `point.fbx` | Pointing | |
 | `laugh.fbx` | Laughing | |
 | `talking_1.fbx` | Talking | beat gestures while she speaks |
-| `talking_2.fbx` | Talking (a different one) | |
+| `talking_2.fbx` | Sitting Talking | her upper body when she talks seated |
 
 Pick relaxed, natural-looking takes over big theatrical ones: she's someone hanging out in your room, not a game
 character. That's a taste call, so trust your eye.

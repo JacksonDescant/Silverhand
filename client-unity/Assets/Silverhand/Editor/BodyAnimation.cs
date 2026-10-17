@@ -34,6 +34,33 @@ namespace Silverhand.Editor
 
         static Dictionary<string, string> Gestures => Silverhand.Body.HumanoidBody.GestureClips;
 
+        // Mixamo names its Unity downloads "YBot@Clip Name.fbx". Its names (lowercase, no spaces or underscores)
+        // -> the clip names this file and docs/animations.md use. Our own names pass through as they are.
+        static readonly Dictionary<string, string> MixamoNames = new()
+        {
+            ["breathingidle"] = "idle_breathing", ["weightshift"] = "idle_weight_shift",
+            ["lookingaround"] = "idle_look_around", ["walking"] = "walk",
+            ["startwalking"] = "walk_start", ["femalestartwalking"] = "walk_start",
+            ["stopwalking"] = "walk_stop", ["femalestopwalking"] = "walk_stop",
+            ["leftturn"] = "turn_left", ["leftturn90"] = "turn_left", ["rightturn"] = "turn_right", ["rightturn90"] = "turn_right",
+            ["standtosit"] = "stand_to_sit", ["sitting"] = "sitting_idle", ["sittingidle"] = "sitting_idle",
+            ["sittostand"] = "sit_to_stand", ["leaning"] = "lean_wall",
+            ["headnodyes"] = "nod", ["thoughtfulheadnod"] = "nod", ["shakingheadno"] = "shake_head",
+            ["shrugging"] = "shrug", ["waving"] = "wave", ["pointing"] = "point", ["pointingforward"] = "point",
+            ["laughing"] = "laugh", ["talking"] = "talking_1",
+            ["sittingtalking"] = "talking_2",  // her upper body when she talks seated (HumanoidBody.Talk)
+        };
+
+        static string ClipName(string fileName)
+        {
+            var stem = Path.GetFileNameWithoutExtension(fileName);
+            var at = stem.IndexOf('@');
+            if (at >= 0)
+                stem = stem[(at + 1)..];
+            var key = new string(stem.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+            return MixamoNames.TryGetValue(key, out var clip) ? clip : stem.ToLowerInvariant().Replace(' ', '_');
+        }
+
         [MenuItem("Silverhand/Import Mixamo Animations")]
         public static void ImportAndBuild()
         {
@@ -54,7 +81,7 @@ namespace Silverhand.Editor
             foreach (var file in Directory.GetFiles(source, "*.fbx"))
             {
                 var name = Path.GetFileName(file);
-                var target = name.Equals("YBot.fbx", StringComparison.OrdinalIgnoreCase) ? AvatarModel : $"{ClipDir}/{name.ToLowerInvariant()}";
+                var target = name.Equals("YBot.fbx", StringComparison.OrdinalIgnoreCase) ? AvatarModel : $"{ClipDir}/{ClipName(name)}.fbx";
                 File.Copy(file, target, true);
             }
             AssetDatabase.Refresh();
@@ -218,7 +245,8 @@ namespace Silverhand.Editor
 
         static void GestureLayer(AnimatorController controller, Dictionary<string, AnimationClip> clips, AvatarMask mask)
         {
-            var sm = controller.layers[AddMaskedLayer(controller, "Gestures", mask, 1f)].stateMachine;
+            var index = AddMaskedLayer(controller, "Gestures", mask, 1f);  // before reading layers: it adds one
+            var sm = controller.layers[index].stateMachine;
             var empty = sm.AddState("Empty");
             sm.defaultState = empty;
             foreach (var clip in Gestures.Values.Distinct())
