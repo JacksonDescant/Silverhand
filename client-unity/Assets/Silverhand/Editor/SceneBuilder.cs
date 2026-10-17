@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -9,13 +10,15 @@ using Silverhand.World;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.Rendering;
 
 namespace Silverhand.Editor
 {
     /// <summary>
     /// Builds the main scene from scratch (`make quest-scene` or the Silverhand menu): the camera rig with
-    /// passthrough, MRUK loading the room from Space Setup, the link to the Mac, and her placeholder body.
+    /// passthrough, MRUK loading the room from Space Setup and building its NavMesh, the link to the Mac, and her
+    /// body: the humanoid (HumanoidBody) once `make quest-animations` has made Body.controller, the orb before.
     /// Then turns on the Meta features the app needs and runs Meta's Project Setup Tool fixes, so nobody has
     /// to click Fix All. Rebuilding replaces Assets/Silverhand/Scenes/Main.unity.
     /// SILVERHAND_SERVER sets the Mac's address baked into the scene (the Makefile passes this Mac's LAN IP).
@@ -49,18 +52,62 @@ namespace Silverhand.Editor
             var mruk = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(MrukPrefab));
             mruk.GetComponent<MRUK>().SceneSettings.DataSource = MRUK.SceneDataSource.DeviceWithPrefabFallback;
 
+            // The walkable floor, built at runtime from the room; furniture cuts holes in it.
+            var navigation = new GameObject("Navigation").AddComponent<SceneNavigation>();
+            navigation.BuildOnSceneLoaded = MRUK.RoomFilter.CurrentRoomOnly;
+            navigation.UseSceneData = true;
+            navigation.CustomAgent = true;
+            navigation.AgentRadius = 0.22f;
+            navigation.AgentHeight = 1.7f;
+            navigation.NavigableSurfaces = MRUKAnchor.SceneLabels.FLOOR;
+            navigation.SceneObstacles = MRUKAnchor.SceneLabels.COUCH | MRUKAnchor.SceneLabels.TABLE |
+                MRUKAnchor.SceneLabels.STORAGE | MRUKAnchor.SceneLabels.BED | MRUKAnchor.SceneLabels.SCREEN |
+                MRUKAnchor.SceneLabels.LAMP | MRUKAnchor.SceneLabels.PLANT | MRUKAnchor.SceneLabels.OTHER;
+            navigation.Layers = ~0;
+            navigation.Agents = new List<NavMeshAgent>();
+
             var light = new GameObject("Key Light").AddComponent<Light>();
             light.type = LightType.Directional;
             light.intensity = 1.1f;
             light.transform.rotation = Quaternion.Euler(50, -30, 0);
 
-            // Her (a placeholder until the MetaHuman passes the perf gate) and her voice.
-            var her = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            her.name = "Her (placeholder)";
-            UnityEngine.Object.DestroyImmediate(her.GetComponent<Collider>());
-            her.transform.localScale = Vector3.one * 0.22f;
-            her.GetComponent<MeshRenderer>().sharedMaterial = OrbMaterial();
-            var voice = her.AddComponent<AudioSource>();
+            // Her body and her voice.
+            var controller = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(BodyAnimation.ControllerPath);
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(BodyAnimation.AvatarModel);
+            var humanoid = controller != null && model != null;
+            GameObject her;
+            AudioSource voice;
+            if (humanoid)
+            {
+                her = (GameObject)PrefabUtility.InstantiatePrefab(model);
+                her.name = "Her";
+                var animator = her.GetComponent<Animator>();
+                animator.runtimeAnimatorController = controller;
+                animator.applyRootMotion = false;
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                var agent = her.AddComponent<NavMeshAgent>();
+                agent.radius = 0.22f;
+                agent.height = 1.7f;
+                agent.speed = 0.8f;
+                agent.angularSpeed = 0f;  // HumanoidBody turns her
+                agent.acceleration = 3f;
+                agent.stoppingDistance = 0.05f;
+                agent.obstacleAvoidanceType = ObstacleAvoidanceType.LowQualityObstacleAvoidance;
+                navigation.Agents = new List<NavMeshAgent> { agent };
+                var mouth = new GameObject("Voice").transform;
+                mouth.SetParent(animator.GetBoneTransform(HumanBodyBones.Head), false);
+                mouth.localPosition = new Vector3(0f, 0.06f, 0.08f);
+                voice = mouth.gameObject.AddComponent<AudioSource>();
+            }
+            else
+            {
+                her = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                her.name = "Her (placeholder)";
+                UnityEngine.Object.DestroyImmediate(her.GetComponent<Collider>());
+                her.transform.localScale = Vector3.one * 0.22f;
+                her.GetComponent<MeshRenderer>().sharedMaterial = OrbMaterial();
+                voice = her.AddComponent<AudioSource>();
+            }
             voice.playOnAwake = false;
             voice.spatialBlend = 1f;
             voice.rolloffMode = AudioRolloffMode.Logarithmic;
@@ -78,17 +125,29 @@ namespace Silverhand.Editor
             var pose = silverhand.AddComponent<PoseReporter>();
             Set(pose, "connection", connection);
             Set(pose, "head", centerEye.transform);
-            var body = her.AddComponent<PlaceholderBody>();
-            Set(body, "connection", connection);
-            Set(body, "room", room);
-            Set(body, "head", centerEye.transform);
+            if (humanoid)
+            {
+                var body = her.AddComponent<HumanoidBody>();
+                Set(body, "connection", connection);
+                Set(body, "room", room);
+                Set(body, "navigation", navigation);
+                Set(body, "head", centerEye.transform);
+            }
+            else
+            {
+                var body = her.AddComponent<PlaceholderBody>();
+                Set(body, "connection", connection);
+                Set(body, "room", room);
+                Set(body, "head", centerEye.transform);
+            }
 
             Directory.CreateDirectory(Path.GetDirectoryName(ScenePath));
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
             FixAll();
             AssetDatabase.SaveAssets();
-            Debug.Log($"[Silverhand] scene built: {ScenePath} (server {server ?? "from the component default"})");
+            Debug.Log($"[Silverhand] scene built: {ScenePath} with {(humanoid ? "her humanoid body" : "the placeholder orb")} " +
+                      $"(server {server ?? "from the component default"})");
         }
 
         /// <summary>The Meta features the app declares: passthrough, scene (the room), and spatial anchors.</summary>

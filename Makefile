@@ -1,4 +1,4 @@
-.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp quest-setup quest-scene quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -50,6 +50,9 @@ quest-setup:  ## apply the Quest project settings to client-unity/ (close the Un
 
 quest-scene:  ## (re)build the main scene and run Meta's setup fixes, with this Mac's LAN IP baked in (close the Editor first)
 	SILVERHAND_SERVER=$(LAN_IP) $(UNITY_BATCH) -executeMethod Silverhand.Editor.SceneBuilder.Create
+
+quest-animations:  ## import the Mixamo downloads (docs/animations.md) and build her animator; then make quest-scene
+	SILVERHAND_ANIMATIONS=$${SILVERHAND_ANIMATIONS:-$$HOME/SilverhandAnimations} $(UNITY_BATCH) -executeMethod Silverhand.Editor.BodyAnimation.ImportAndBuild
 
 quest-build:  ## build client-unity/Builds/silverhand.apk (close the Unity Editor first; SILVERHAND_DEV=1 for a dev build)
 	$(UNITY_BATCH) -executeMethod Silverhand.Editor.Build.Quest
