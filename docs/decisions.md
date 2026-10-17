@@ -43,6 +43,7 @@ Architecture and model decisions, with the reasoning and sources behind each one
 | 24 | How her body moves (2026-10-17) | — | **Mixamo clips** for all body motion for now (`docs/animations.md`), driven by the motor layer; the AI decides what and when. **Generated motion is watch-listed** (PLAN.md M8b). | The user wanted the AI to control the body directly, without animations. An LLM can't drive ~60 joints at 72 Hz, and even research "AI bodies" learn from motion capture. The real version is generated motion (FloodDiffusion: streaming text to motion; LiveGesture, CVPR 2026: speech to gestures), but it's CUDA-oriented and unverified on Apple Silicon, not scene-aware, and research-grade. The user chose clips now and to revisit later. |
 | 25 | Response speed (2026-10-17) | Laugh/sigh question on; Smart Turn waits 1.5 s on turns it judges unfinished | **Laugh/sigh question off** (`senses.hearing.listen_for_sounds: false`, ~0.3 s per turn); **1.0 s** wait (`turn.smart_turn.max_silence_secs`). | The user found her replies too slow in the headset: median 3.4 s (turn end and hearing ~1.4 s, brain 0.43 s, voicing her first sentence ~1.5 s). They chose these two; they declined MiniCPM 4-bit and thinking sounds for now, and asked for more detail on a fast transcriber (Parakeet). Fake headset: turn-end wait 1.72 to 1.24 s on unfinished-sounding turns; voice-to-voice median 2.78 s (3 turns). The tone-of-voice note stays. |
 | 26 | Hearing engine, and a memory cap (2026-10-17) | MiniCPM-o transcribes them (~0.48 s) | **Parakeet-TDT v2** transcribes (`senses.hearing.engine: parakeet`, the user's choice for speed); MiniCPM-o stays one line away (`engine: minicpm`) and still voices her. **MLX buffer cache capped at 2 GB** in the voice process (`senses.mlx_cache_gb`). | Parakeet: 35-56 ms per utterance on the smoke clips, all 8 lines right, confidence 0.95-1.00 (the same geometric-mean score drives "may have misheard", threshold 0.5 as before 2026-10-16); +1.2 GB. With a recorded real voice through the fake headset, turn end to brain went ~1.4 s -> ~0.3 s on turns that clearly ended, and voice-to-voice median 2.29 s (was 3.4 s in the headset). The cache: active memory stayed at 12.3 GB, but MLX's cache of freed buffers grew with every differently-sized utterance (8.8 GB after two replies) and reached 50 GB in one headset session, swapping the brain out (replies 4-14 s). |
+| 27 | Her voice streamed (2026-10-17) | Each chunk voiced whole: hidden states over the full prompt, every speech token, a one-shot token2wav decode, then the speed-up; her first sound waited for all of it | **Streamed:** token2wav decoded in rolling windows as the speech tokens arrive (`server/voice/token2wav.py`), the speed-up on a stream, the speech prompt's fixed start kept as a KV cache. `first_chunk_min` stays 15. | The user wanted faster replies, and voicing the first chunk was the biggest piece left. `make voice-smoke`, 10 turns each, old and new alternated: speech start (brain first token to her first sound) median 2.00 → 0.97 s, voice-to-voice 2.77 → 1.56 s, stalls 4 → 0. `make body-smoke --recorded`, 2 runs each: speech start 2.61 → 0.91 s, MiniCPM time to first audio 2.31 → 0.63 s, all checks pass. The ~0.6 s target isn't met: what's left is the brain writing its first sentence (~0.3–0.4 s) and ~0.45 s of voicing while the brain shares the GPU. Same words: identical speech tokens transcribe the same streamed or one-shot. +0.3 GB. Details in the 2026-10-17 section at the end. |
 
 **Estimated memory budget:** ~22–30 GB total, against a 45 GB cap.
 
@@ -210,3 +211,50 @@ Sources:
 - LiveKit Unity SDK: https://github.com/livekit/client-sdk-unity
 - livekit-server local: https://docs.livekit.io/home/self-hosting/local
 - Quest performance targets: https://developers.meta.com/horizon/resources/device-optimization-comparison/
+
+## 2026-10-17 — Her voice streamed (row 27)
+
+**Why.** In the 2026-10-17 headset session her first chunk took 0.77–1.6 s to voice (median ~1.0 s), and speech start (brain first token to her first audio) was 1.5 s median, the biggest piece of a ~2.8–3.4 s reply. A chunk's audio came out only once all of it was done.
+
+**The codec can stream, but mlx-audio doesn't.** mlx-audio 0.5.5 has only a one-shot `StepAudio2Token2Wav.decode`, and every call ran the 10 s reference clip (502 mel frames) through the flow model's DiT again: ~0.35 s of fixed cost, then ~2.8 ms per speech token. `server/voice/token2wav.py` decodes the same model the chunk-causal way Step-Audio2's own streaming does:
+- The reference frames are denoised once at startup, attending only to each other. Every DiT block's keys and values at each of the 10 Euler steps are kept (float16: 318 MB; against float32 the mel differs by −73 dB).
+- Windows of 20, then 25, speech tokens, each waiting for 3 more, attend to that cache and the last 100 frames she has said.
+- HiFT re-vocodes the previous window's last 8 frames with the same excitation and crossfades over them. The excitation's sine phase carries on across windows, matching the original's band energies.
+- First window: ~0.1 s after its tokens, against 0.4–1.3 s for a whole chunk.
+
+**Fidelity.** The DiT reimplementation matches the original to 79 dB SNR on a full-attention pass. Streamed is not bit-identical to one-shot, because the reference can't attend to what follows it, nor a window to the next one:
+- **Mel:** 23–24 dB SNR against one-shot on the same tokens. One-shot against itself with a different starting noise gives 21 dB.
+- **Seams:** the waveform steps match one-shot's at the same spots. Mel frame jumps there are 10–15% larger than one-shot's, but no bigger than an average frame-to-frame change. Spectral flux was higher in one clip and lower in the other.
+- **Level:** streamed speech level is steadier across reply lengths (speech RMS 0.019–0.023, one-shot 0.019–0.029; the reference clip is 0.013). No gain correction.
+- **Words:** 16 utterances decoded from identical tokens both ways and heard by Parakeet came out the same: 1.6% WER, from one miss in both ("up late" → "a blade"), so it comes from the speech tokens, not the windowing.
+
+**Other changes.**
+- **MiniCPM prompt cache.** The speech prompt's fixed start (the voice-cloning system turn with the reference clip, 129 tokens) is now a KV cache, so each chunk runs only the user turn on. The decoder input is the same (cosine 1.00000), and the hidden-state pass dropped from 224 ms to 94–135 ms. +18 MB.
+- **Speech tokens one at a time** (the `tts.generate` loop as a generator).
+- **Streaming WSOLA.** `pacing.Stretch` gives output bit-identical to the old `stretch()` wherever the stream is cut.
+- **Warm-up at load.** The voice speaks "Hi." when it loads; the first call after loading took ~2 s longer.
+- **Body cues.** Each cue is placed at its share of the chunk's length. That length is estimated at ~2 speech tokens per character (±20% median, 13 chunks) until MiniCPM's last token, then known exactly.
+
+**Measured** (fast brain; UnrealEditor held 36 GB, with 19–25 GB of swap in use):
+
+| | old | streamed |
+|---|---|---|
+| voice-smoke speech start, median (10 turns each) | 2004 ms | 972 ms |
+| voice-smoke voice-to-voice, median | 2769 ms | 1558 ms |
+| voice-smoke stalls mid-reply | 4 (174–955 ms) | 0 |
+| body-smoke speech start, median (12 turns each) | 2606 ms | 913 ms |
+| body-smoke MiniCPM time to first audio, median | 2.31 s | 0.63 s |
+| body-smoke voice-to-voice over LiveKit, run medians | 3.50, 3.96 s | 1.70, 2.24 s |
+| voice process MLX peak | 13.8–14.1 GB | 13.6–14.3 GB |
+
+The smoke test's word error for the new code (mean 4.5%) is all the transcriber's spelling: "some one" for "someone", "going to" for "gonna", "two hundred" for "2:00". One dropped "you eat" couldn't be replayed, so it was checked with the same-token test above.
+
+**Where the rest of speech start goes.** Traced per chunk:
+- **Brain idle:** ~0.27 s from text to first sound (hidden states 100 ms, 23 speech tokens 45 ms, first window 100 ms).
+- **First chunk of a reply,** while the brain still writes the rest: ~0.45 s (150–180, 95 and 180 ms).
+- **Outliers of 1–1.6 s** were the hidden-state pass paging in under swap; the old code's outliers reached 5 s.
+- **The brain's own share:** the rest of the ~0.9 s median, writing a first sentence of at least 15 characters, often after an emotion tag.
+
+**first_chunk_min stays 15.** With streaming, `first_chunk_min: 0` gave a speech start median of 0.88 s against 0.97 s, but replies that open short weren't faster (median 1.20 s over 8 replies, against 0.92 s over 5), and one 130 ms gap came back in 15 replies. Held back, a short opener now costs only the brain's time to write the next sentence.
+
+Sources: Step-Audio 2 (chunked token2wav streaming with flow and vocoder caches): https://github.com/stepfun-ai/Step-Audio2 · CosyVoice 2 (chunk-aware causal flow matching): https://arxiv.org/abs/2412.10117

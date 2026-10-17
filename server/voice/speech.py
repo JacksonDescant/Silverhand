@@ -5,13 +5,18 @@ follows the conversation rather than reading lines cold:
 - what they just said;
 - what she has already said in this reply.
 
+A chunk's audio streams out as MiniCPM makes it (minicpm.Voice.stream), a second of speech at a time, so her first
+sound doesn't wait for the whole chunk.
+
 Her body cues (SpeechCueFrame, from server/voice/body.py) are timed to her voice. Each is sent between the audio
 frames of the chunk it falls in, at its character-proportional place in that chunk's audio. Pipecat's output
 transport sends messages in order with the audio it plays, so a shrug lands within about a word of where she
-wrote it. Cues after her last word go out once her last audio has.
+wrote it. The chunk's length is estimated from its text until MiniCPM's last speech token, then known exactly.
+Cues after her last word go out once her last audio has.
 """
 
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import aclosing
 
 import numpy as np
 from loguru import logger
@@ -31,32 +36,55 @@ from pipecat.transcriptions.language import Language
 from server.voice import minicpm, mlx_thread
 from server.voice.aggregation import GrowingChunkAggregator
 from server.voice.body import SpeechCueFrame
-from server.voice.pacing import stretch
+from server.voice.pacing import Stretch
 
 
 def _pcm16(audio: np.ndarray) -> bytes:
     return (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
 
 
-def interleave_cues(pcm: bytes, start: int, length: int, cues: list[SpeechCueFrame]) -> list[bytes | dict]:
-    """A chunk's 16-bit audio split at each cue's place in the chunk's text, with the cue messages in between.
+class CueTimer:
+    """Places a chunk's body cues in its audio as the audio streams out.
 
-    `start` is where the chunk begins in the reply's text and `length` how long its text is. A cue before the
-    chunk (it arrived late) goes first; one past its end goes last.
+    `start` is where the chunk begins in the reply's text and `length` how long its text is. Each cue goes at its
+    share of the text, as a share of the chunk's audio. A cue before the chunk (it arrived late) goes first; one
+    past its end goes last.
     """
-    samples = len(pcm) // 2
-    parts: list[bytes | dict] = []
-    cut = 0
-    for cue in sorted(cues, key=lambda c: c.offset):
-        share = min(max((cue.offset - start) / length, 0.0), 1.0) if length else 1.0
-        at = round(share * samples) * 2
-        if at > cut:
-            parts.append(pcm[cut:at])
-            cut = at
-        parts.append(cue.message)
-    if cut < len(pcm):
-        parts.append(pcm[cut:])
-    return parts
+
+    def __init__(self, start: int, length: int, cues: list[SpeechCueFrame]):
+        def share(cue: SpeechCueFrame) -> float:
+            return min(max((cue.offset - start) / length, 0.0), 1.0) if length else 1.0
+
+        self._waiting = sorted(((share(cue), cue.message) for cue in cues), key=lambda c: c[0])
+        self._played = 0  # samples of the chunk's audio already placed
+
+    def place(self, pcm: bytes, total: int) -> list[bytes | dict]:
+        """The next 16-bit audio, split where cues fall in it, with their messages in between. `total` is the
+        chunk's whole length in samples, as best known now."""
+        samples = len(pcm) // 2
+        parts: list[bytes | dict] = []
+        cut = 0
+        while self._waiting and round(self._waiting[0][0] * total) < self._played + samples:
+            at = max(round(self._waiting[0][0] * total) - self._played, 0)
+            if at > cut:
+                parts.append(pcm[cut * 2 : at * 2])
+                cut = at
+            parts.append(self._waiting.pop(0)[1])
+        if cut < samples:
+            parts.append(pcm[cut * 2 :])
+        self._played += samples
+        return parts
+
+    def rest(self) -> list[dict]:
+        """Cues the audio didn't reach: those after her last word."""
+        rest, self._waiting = [message for _, message in self._waiting], []
+        return rest
+
+
+def interleave_cues(pcm: bytes, start: int, length: int, cues: list[SpeechCueFrame]) -> list[bytes | dict]:
+    """CueTimer on a whole chunk's audio at once."""
+    timer = CueTimer(start, length, cues)
+    return timer.place(pcm, len(pcm) // 2) + timer.rest()
 
 
 class MiniCPMSpeech(TTSService):
@@ -95,39 +123,58 @@ class MiniCPMSpeech(TTSService):
             await super().process_frame(OutputTransportMessageFrame(message=cue.message), direction)
         self._cues = []
 
-    def _take_cues(self, length: int) -> tuple[int, list[SpeechCueFrame]]:
-        """(where this chunk starts in the reply, the cues that fall in it)."""
+    def _take_cues(self, length: int) -> tuple[int, int, list[SpeechCueFrame]]:
+        """(where this chunk starts in the reply, its length, the cues that fall in it)."""
         start = self._voiced
         self._voiced += length + 1  # chunks are joined by a space
         end = start + length
         mine = self._cues if self._last_chunk else [c for c in self._cues if c.offset < end]
         self._cues = [c for c in self._cues if c not in mine]
-        return start, mine
+        return start, length, mine
 
-    async def _audio(self, text: str, context_id: str) -> AsyncIterator[bytes]:
+    async def _audio(self, text: str, context_id: str) -> AsyncIterator[tuple[bytes, int]]:
+        """Her voice for a chunk as it's made: (16-bit audio, the chunk's whole length in samples as best known).
+        MiniCPM and the speed-up run on the MLX thread, a window at a time."""
         said_before = self._said.get(context_id, "")
         self._said = {context_id: f"{said_before} {text}".strip()}
-        audio = await mlx_thread.run(lambda: _pcm16(stretch(
-            self._voice.speak(text, heard=self._heard(), said_before=said_before), self._speed)))
-        yield audio
+        voice = self._voice.stream(text, heard=self._heard(), said_before=said_before)
+        pace = Stretch(self._speed)
+
+        def next_piece() -> tuple[bytes, int] | None:
+            spoken = next(voice, None)
+            if spoken is None:
+                return None
+            return _pcm16(pace.push(spoken.audio)), round(spoken.length / self._speed)
+
+        total = 0
+        try:
+            while (piece := await mlx_thread.run(next_piece)) is not None:
+                pcm, total = piece
+                yield pcm, total
+            yield await mlx_thread.run(lambda: _pcm16(pace.flush())), total
+        finally:
+            mlx_thread.executor().submit(voice.close)  # stopped early (interrupted): after the window in progress
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:
         if not text.strip():
             return
         logger.debug(f"speaking: {text}")
-        start, cues = self._take_cues(len(text.strip()))
+        cues = CueTimer(*self._take_cues(len(text.strip())))
         try:
             await self.start_tts_usage_metrics(text)
-            pcm = b"".join([audio async for audio in self._audio(text, context_id)])
-            for part in interleave_cues(pcm, start, len(text.strip()), cues):
-                if isinstance(part, dict):
-                    yield OutputTransportMessageFrame(message=part)
-                    continue
-                async for frame in self._stream_audio_frames_from_iterator(
-                    _once(part), in_sample_rate=minicpm.SAMPLE_RATE, context_id=context_id
-                ):
-                    await self.stop_ttfb_metrics()
-                    yield frame
+            async with aclosing(self._audio(text, context_id)) as audio:
+                async for pcm, total in audio:
+                    for part in cues.place(pcm, total):
+                        if isinstance(part, dict):
+                            yield OutputTransportMessageFrame(message=part)
+                            continue
+                        async for frame in self._stream_audio_frames_from_iterator(
+                            _once(part), in_sample_rate=minicpm.SAMPLE_RATE, context_id=context_id
+                        ):
+                            await self.stop_ttfb_metrics()
+                            yield frame
+            for message in cues.rest():
+                yield OutputTransportMessageFrame(message=message)
         except Exception as e:
             logger.error(f"{self} speech failed: {e}")
             yield ErrorFrame(error=f"speech failed: {e}")

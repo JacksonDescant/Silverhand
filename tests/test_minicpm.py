@@ -42,3 +42,28 @@ def test_confidence_is_the_geometric_mean():
     assert confidence([]) == 0.0
     assert abs(confidence([0.9, 0.9]) - 0.9) < 1e-9
     assert confidence([1.0, 0.25]) == 0.5
+
+
+def test_a_chunks_length_is_estimated_until_its_last_speech_token(monkeypatch):
+    import numpy as np
+
+    from server.voice import minicpm
+    from server.voice.token2wav import SAMPLES_PER_TOKEN
+
+    class Codec:  # one piece per 10 tokens, the way windows come out
+        def stream(self, tokens):
+            said = []
+            for token in tokens:
+                said.append(token)
+                if len(said) % 10 == 0:
+                    yield np.zeros(10)
+            yield np.zeros(len(said) % 10)
+
+    voice = object.__new__(minicpm.Voice)
+    voice._model, voice._stream, voice._sampling = type("M", (), {"tts": None}), Codec(), None
+    monkeypatch.setattr(voice, "_embeddings", lambda text, heard, said_before: None, raising=False)
+    monkeypatch.setattr(minicpm, "_speech_tokens", lambda tts, embeddings, max_tokens, sampling: iter(range(25)))
+    lengths = [spoken.length for spoken in voice.stream("Hey. You made it.")]
+    estimate = minicpm.expected_samples("Hey. You made it.")
+    assert estimate > 25 * SAMPLES_PER_TOKEN
+    assert lengths == [estimate, estimate, 25 * SAMPLES_PER_TOKEN]  # exact once the tokens have run out

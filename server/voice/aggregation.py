@@ -1,17 +1,17 @@
 """How a reply is split into speech calls: an opening sentence (or two), then chunks that grow.
 
-Each call starts MiniCPM's speech decoder afresh, so fewer calls mean fewer intonation resets. But a call
-returns its audio only when the whole chunk is done:
-- The first chunk goes out the moment its sentence ends, so the first audio isn't delayed. An opening sentence
-  shorter than `first_min` characters waits for the next one, and the two go out together.
+Each call starts MiniCPM's speech decoder afresh, so fewer calls mean fewer intonation resets. A call's audio
+streams out as it's made (minicpm.Voice.stream), but a call starts only once its text is complete, and its first
+sound comes ~0.3 s later (~0.45 s while the brain is still writing the rest of the reply):
+- The first chunk goes out the moment its sentence ends. An opening sentence shorter than `first_min` characters
+  waits for the next one, and the two go out together.
 - Each later chunk is released once its sentences add up to `growth` times the previous chunk's length.
 
-A chunk has to be ready before the one playing ends. In `make voice-smoke` (2026-10-16) MiniCPM took ~0.7 s per
-call, most of it in the codec, plus ~10 ms per character; at her 1.2× pace a chunk plays for ~0.4 s plus ~60 ms
-per character. So a chunk up to 3× the one playing is ready in time once that one lasts over a second, about 15
-characters. A shorter opener ("Not much.", "I don't know.") plays in 0.7–1 s, less than any next sentence takes
-to voice, and left gaps of up to a second mid-reply. Held back, it costs a later start instead (~0.2 s for the
-replies that open that way) and is voiced in one breath with what follows.
+A chunk has to start sounding before the one playing ends. A short opener ("Not much.", "I don't know.") plays in
+~0.6 s, while the next chunk needs its text from the brain and then ~0.45 s to voice. Before streaming, a call took
+~0.7 s plus ~10 ms per character, and short openers left gaps of up to a second mid-reply. With streaming
+(2026-10-17), letting them go alone again (`first_min` 0) moved the median speech start by less than the run-to-run
+noise and brought back a 130 ms gap in 15 replies, so they still wait (docs/decisions.md row 27).
 """
 
 from collections.abc import AsyncIterator
