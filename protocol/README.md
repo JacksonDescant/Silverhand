@@ -58,6 +58,23 @@ Some fields are per-turn rather than persistent, and are sent only on the turn t
 
 History keeps each message exactly as it was sent, context included. Each prompt therefore extends the previous one exactly, which is what lets the MLX prefix cache reuse work on sliding-window models like Gemma 4. Later fields are memories (M4) and what the camera sees (M6). The body fields (`room`, `you`, `them`) are below.
 
+### Body context
+
+When a headset is connected, `server/body/world.py` adds three fields, each sent only when it changes at a coarse
+granularity (so walking a step isn't news):
+
+```
+room: couch_1 (couch), table_1 (table), window_frame_1 (window)
+you: standing near table_1, a couple of metres from them
+them: sitting on couch_1
+```
+
+- `room` lists the labelled things from the headset's Space Setup, without walls, floor and ceiling. These ids are
+  the only targets her tags may use.
+- `you` is where her body is: sitting on / leaning on an anchor, walking, or standing near one, plus how far from
+  them (close, a couple of metres, across the room).
+- `them` is the user's posture from their head height against their standing height, and the seat they're on.
+
 ## Data channel (client ↔ server)
 
 JSON objects over the transport's data channel (LiveKit data packets for the headset). Every message has a `type`.

@@ -18,6 +18,7 @@ Each turn (what she heard, what she said, timings) is logged to data/sessions/<s
 timings to data/metrics/voice-<brain profile>.jsonl (`make bench`).
 """
 
+import asyncio
 import os
 import socket
 import sys
@@ -164,10 +165,30 @@ async def bot(runner_args: RunnerArguments):
     async def on_app_message(transport, message, sender):
         await stages.body.handle_client_message(message)
 
+    greeted = False
+
+    async def greet():
+        nonlocal greeted
+        if greeted:
+            return
+        greeted = True
+        warm = await stages.brain.warm_up()
+        if not rtvi:  # the headset says hello and sends the room right after joining; greet with the room known
+            for _ in range(30):
+                if stages.body.world.anchors:
+                    break
+                await asyncio.sleep(0.1)
+        if warm and load_config()["voice"]["greet_on_connect"]:
+            await worker.queue_frame(GreetFrame())
+
     @transport.event_handler("on_client_connected")
     async def on_connected(transport, client):
-        if await stages.brain.warm_up() and load_config()["voice"]["greet_on_connect"]:
-            await worker.queue_frame(GreetFrame())
+        await greet()
+
+    if not rtvi:  # LiveKit: if the headset joined the room before the bot, only this one fires
+        @transport.event_handler("on_first_participant_joined")
+        async def on_first_participant(transport, participant_id):
+            await greet()
 
     @transport.event_handler("on_client_disconnected")
     async def on_disconnected(transport, client):

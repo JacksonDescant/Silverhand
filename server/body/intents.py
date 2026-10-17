@@ -48,8 +48,13 @@ def from_tag(event: Body | Emotion | Vocal, world: WorldState,
         if action not in MOVE_ACTIONS:
             return None, f"unknown move {action!r}"
         if action == "stand":
+            if world.body and world.body.posture == "standing":
+                return None, "already standing"
             return Intent(id=next_id("b"), layer="locomotion", action="stand", source="brain"), ""
         if not (target := _anchor_target(world, anchor_id)):
             return None, f"move target {anchor_id!r} isn't in the room"
+        body = world.body
+        if body and body.anchor == anchor_id and body.posture == {"sit_on": "sitting", "lean_on": "leaning"}.get(action):
+            return None, f"already {body.posture} on {anchor_id}"
         return Intent(id=next_id("b"), layer="locomotion", action=action, target=target, source="brain"), ""
     return None, f"unknown body tag {event.kind!r}"

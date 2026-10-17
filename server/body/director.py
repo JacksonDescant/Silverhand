@@ -39,7 +39,7 @@ class BodyDirector:
         self._rng = rng or random.Random()
         self._log = log or (lambda entry: None)
         self.phase = "idle"
-        self._last_activity = 0.0  # last time anyone started or stopped speaking
+        self._last_activity: float | None = None  # last time anyone started or stopped speaking; set on the first tick
         self._pause_at: float | None = None  # their voice stopped mid-turn
         self._last_nod = -math.inf
         self._next_aversion = math.inf
@@ -112,6 +112,8 @@ class BodyDirector:
     def tick(self, now: float) -> None:
         if not self.world.connected:
             return
+        if self._last_activity is None:  # the session just started: that's not a lull
+            self._last_activity = now
         self._nods(now)
         self._gaze(now)
         self._placement(now)
@@ -154,7 +156,7 @@ class BodyDirector:
             return
         if now < self._brain_move_until or now < self._backoff_until or now - self._last_move < place["dwell_secs"]:
             return
-        distance, lull = world.her_distance(), now - self._last_activity
+        distance, lull = world.her_distance(), now - self._last_activity  # tick() set it
         sitting = world.body.posture == "sitting"
 
         if distance < place["too_close_m"] and self.phase != "speaking" and not sitting:

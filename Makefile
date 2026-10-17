@@ -4,6 +4,8 @@
 # (uv's package cache is set in pyproject.toml.)
 export HF_HOME := $(CURDIR)/models/.hf-home
 export UV_PYTHON_INSTALL_DIR := $(CURDIR)/.uv/python
+# This Mac's address on the LAN (the default route's interface): what the headset dials. Same as server/voice/bot.py.
+LAN_IP = $(shell python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
 
 setup:  ## install Python 3.12 + all server dependencies into .venv
 	@command -v uv >/dev/null || { echo "uv not found: brew install uv"; exit 1; }
@@ -27,7 +29,7 @@ voice:  ## voice loop: talk to her in Chrome at http://localhost:7860 (needs `ma
 
 livekit:  ## the LiveKit server for the headset (dev keys, LAN only); leave it running in its own terminal
 	@command -v livekit-server >/dev/null || { echo "livekit-server not found: brew install livekit"; exit 1; }
-	livekit-server --dev --bind 0.0.0.0 --node-ip $$(ipconfig getifaddr en0 || ipconfig getifaddr en1)
+	livekit-server --dev --bind 0.0.0.0 --node-ip $(LAN_IP)
 
 headset:  ## voice loop reachable from the Quest over LiveKit (needs `make server` and `make livekit`); Chrome still works
 	uv run python -m server.voice.bot --headset

@@ -9,6 +9,7 @@ The cap is about 45 GB resident for the full server stack. Measure with every mo
 | Voice process: hearing + voice | MiniCPM-o-4_5-mlx-8bit + StepAudio2 token2wav + S3 tokenizer | 12.3 GB peak (MLX), 10.7 GB active after load | 2026-10-16 |
 | Voice process: tone of voice (CPU) | w2v2-L-robust-12 ONNX (audeering) | ~1 GB RSS | 2026-10-16 |
 | (alternative) MiniCPM-o 4-bit | MiniCPM-o-4_5-mlx-4bit | ~9.4 GB peak (MLX) | 2026-10-16 |
+| Headset transport (`make livekit`) | livekit-server 1.13.10 (native, Homebrew) | 64 MB RSS | 2026-10-16 |
 | **Total, fast brain** | | **~29 GB** | 2026-10-16 |
 | **Total, dense brain** | | **~33 GB** | estimate |
 

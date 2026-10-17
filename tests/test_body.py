@@ -72,7 +72,7 @@ def test_tags_become_intents_and_unknown_targets_are_dropped():
     world = room_world()
     sit, _ = from_tag(Body("move", "sit_on:couch_1"), world)
     assert (sit.layer, sit.action, sit.target.anchor, sit.source) == ("locomotion", "sit_on", "couch_1", "brain")
-    stand, _ = from_tag(Body("move", "stand_up"), world)
+    stand, _ = from_tag(Body("move", "stand_up"), room_world(posture="sitting"))
     assert stand.action == "stand" and stand.target is None
     look, _ = from_tag(Body("look", "table_1"), world, look_seconds=2.5)
     assert (look.layer, look.duration) == ("gaze", 2.5)
@@ -81,6 +81,21 @@ def test_tags_become_intents_and_unknown_targets_are_dropped():
     missing, why = from_tag(Body("move", "walk_to:couch_9"), world)
     assert missing is None and "couch_9" in why
     assert from_tag(Body("move", "teleport:couch_1"), world)[0] is None
+
+
+def test_moves_she_has_already_made_are_dropped():
+    sitting = room_world(her=(2.4, 0, 0.5), posture="sitting")
+    sitting.body = sitting.body.model_copy(update={"anchor": "couch_1"})
+    assert from_tag(Body("move", "sit_on:couch_1"), sitting) == (None, "already sitting on couch_1")
+    assert from_tag(Body("move", "stand"), room_world()) == (None, "already standing")
+    assert from_tag(Body("move", "stand"), sitting)[0].action == "stand"
+
+
+def test_the_start_of_a_session_is_not_a_lull():
+    rec = Recorder(room_world(her=(1.8, 0, 1.2)))
+    rec.director.tick(1_000_000)  # a big monotonic clock, first tick
+    rec.director.tick(1_000_001)
+    assert rec.actions("locomotion") == []
 
 
 def test_emotions_gestures_and_sounds():
@@ -150,12 +165,12 @@ def test_drifts_out_of_the_middle_of_their_view_in_a_lull():
 def test_sits_after_a_long_lull_but_not_when_the_brain_just_moved_her():
     world = room_world(her=(1.8, 0, 1.2))  # already off to the side, near the couch
     rec = Recorder(world)
-    rec.director.bot_stopped(0)
-    rec.director.phase = "idle"
+    rec.director.tick(0)
     rec.director.tick(CFG["placement"]["sit_after_secs"] + 1)
     assert rec.actions("locomotion") == [("sit_on", "couch_1")]
 
     rec2 = Recorder(room_world(her=(1.8, 0, 1.2)))
+    rec2.director.tick(0)
     moved_at = CFG["placement"]["sit_after_secs"] - 30  # she walked over by tag half a minute ago
     rec2.director.brain_intent(Intent(id="b1", layer="locomotion", action="walk_to", source="brain"), moved_at)
     rec2.director.tick(CFG["placement"]["sit_after_secs"] + 1)
