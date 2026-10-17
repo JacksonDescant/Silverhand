@@ -53,6 +53,7 @@ Transport:
 | Brain + vision | Toggle `brain.profile` (or `make server BRAIN=…`): **fast** is Gemma 4 26B-A4B Heretic 4-bit (default); **dense** is Gemma 4 31B QAT Heretic 4-bit plus its MTP drafter. Both are uncensored, keep vision, and are served by `mlx_vlm.server` (`APC_ENABLED=1`). | Only if both disappoint: stock Gemma 4 QAT 4-bit, Qwen3.6-35B-A3B 4-bit (thinking off), Gryphe StyleTune-V2. oMLX as alternate server. |
 | Senses: hearing + voice | **MiniCPM-o 4.5** (`openbmb/MiniCPM-o-4_5`, Apache-2.0), converted by `make models` to MLX 8-bit and run in-process with mlx-vlm. It transcribes each utterance. It voices Gemma's replies by teacher forcing, so it never writes a word of its own. StepAudio2 token2wav renders the audio. | OpenBMB VoxCPM2 (mlx-audio) for the voice only |
 | VAD / turn-taking | Silero VAD + Pipecat Smart Turn v3.2 (`LocalSmartTurnAnalyzerV3`, CPU) | — |
+| Tone of voice | Sound cues from MiniCPM-o (laughing/sighing/crying), plus prosody and audeering wav2vec2 arousal/valence (ONNX, CPU) against the user's own baseline, as a `their voice` context note | — |
 | Reference voice | Placeholder: MiniCPM-o's own default voice (`persona/voice/reference.wav`). Replace it with any clean 5–15 s clip. | — |
 | Object detection | YOLOE → CoreML + ByteTrack | — |
 | Memory | Mem0 (local mode) + Qdrant embedded + Qwen3-Embedding-0.6B (MLX); `data/companion.db` for episodes/diary/relationship summary | DIY SQLite (FTS5 + sqlite-vec) |

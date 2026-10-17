@@ -12,9 +12,11 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.request
+import zipfile
 
 from server.brain.template_patch import ensure_cache_consistent_template
-from server.config import load_config, local_model_path, models_dir, senses_model_dir
+from server.config import load_config, local_model_path, models_dir, repo_path, senses_model_dir
 
 # Keep Hugging Face's own caches (xet chunks, tokens, locks) inside the repo too.
 os.environ.setdefault("HF_HOME", str(models_dir() / ".hf-home"))
@@ -53,6 +55,23 @@ def senses() -> None:
     print(f"converted to {cfg['bits']}-bit MLX: {target}", flush=True)
 
 
+def affect() -> None:
+    """audeering's arousal/valence model, published as an ONNX export on Zenodo (not on Hugging Face)."""
+    tone = load_config()["senses"]["tone"]
+    target = repo_path(tone["affect_model"])
+    if (target / "model.onnx").exists():
+        print(f"{target} already downloaded", flush=True)
+        return
+    target.mkdir(parents=True, exist_ok=True)
+    archive = target / "model.zip"
+    print(f"{tone['affect_url']} -> {target} (610 MB; Zenodo can be slow)", flush=True)
+    urllib.request.urlretrieve(tone["affect_url"], archive)
+    with zipfile.ZipFile(archive) as z:
+        z.extractall(target)
+    archive.unlink()
+    print(f"done: {target}", flush=True)
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         for repo in sys.argv[1:]:
@@ -63,3 +82,4 @@ if __name__ == "__main__":
                 if repo:
                     brain(repo)
         senses()
+        affect()

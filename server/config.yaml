@@ -41,6 +41,10 @@ senses:                              # MiniCPM-o 4.5 hears them and voices her; 
   reference_voice: persona/voice/reference.wav                 # a placeholder: MiniCPM's own default voice
   hearing:
     unclear_below: 0.75              # transcript confidence (geometric mean token prob) under this: "may have misheard"
+    listen_for_sounds: true          # then ask MiniCPM whether they laughed, sighed or cried (+~0.3 s per turn)
+  tone:                              # how they sound compared with their usual (server/voice/tone.py), on the CPU
+    affect_model: models/w2v2-L-robust-12   # audeering wav2vec2, arousal/valence/dominance; CC BY-NC-SA 4.0
+    affect_url: https://zenodo.org/api/records/6221127/files/w2v2-L-robust-12.6bc4a7fd-1.1.0.zip/content
   speech:
     chunk_growth: 3                  # first sentence alone, then chunks up to 3x the last (server/voice/aggregation.py)
 

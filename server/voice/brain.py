@@ -24,6 +24,7 @@ Every turn is written to the session log (server/voice/session_log.py).
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -48,6 +49,7 @@ from server.brain.tags import Event, TagParser, Text, describe, parse_all
 from server.voice import mlx_thread
 from server.voice.hearing import UNCLEAR_MARKER
 from server.voice.session_log import SessionLog, Turn
+from server.voice.tone import Reading, voice_note
 
 UNCLEAR_NOTE = "their last words were hard to make out; you may have misheard them"
 ARRIVAL_NOTE = "they just got here"
@@ -74,9 +76,11 @@ def last_user_text(context) -> str:
 
 
 class BrainProcessor(FrameProcessor):
-    def __init__(self, *, client: BrainClient, stable_prefix: str, keep_gpu_warm: bool, **kwargs):
+    def __init__(self, *, client: BrainClient, stable_prefix: str, keep_gpu_warm: bool,
+                 take_readings: Callable[[], list[Reading]] | None = None, **kwargs):
         super().__init__(**kwargs)
         self._client = client
+        self._take_readings = take_readings  # how they sounded (hearing.py), per turn
         self._convo = Conversation(stable_prefix)
         self._context = ChangedContext()
         self._keep_gpu_warm = keep_gpu_warm
@@ -185,6 +189,9 @@ class BrainProcessor(FrameProcessor):
         fields.update(extra_fields or {})
         if unclear:
             fields["hearing"] = UNCLEAR_NOTE
+        readings = self._take_readings() if self._take_readings else []
+        if voice := voice_note(readings):
+            fields["their voice"] = voice
         if self._carry:
             carried_text, carried_fields = self._carry
             text, fields, self._carry = f"{carried_text} {text}".strip(), {**carried_fields, **fields}, None
@@ -193,6 +200,7 @@ class BrainProcessor(FrameProcessor):
         self._pending, self._reply = True, []
         turn, self._turn = self._turn, Turn()
         turn.heard, turn.llm_start = text or f"({fields.get('event', '')})", time.time()
+        turn.voice, turn.tone = voice, (readings[-1].values if readings else {})
         self.replying_to = turn.heard
         self._replying = turn
         parser = TagParser()

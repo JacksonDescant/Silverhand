@@ -37,6 +37,7 @@ Architecture and model decisions, with the reasoning and sources behind each one
 | 18 | Live TTS engine | Qwen3-TTS 1.7B Base | **Higgs TTS 3** (`tts.engine: higgs-tts-3`; Qwen3 remains a switch) | The user picked it blind (engine C) as the best sounding. It performs her emotion, laugh, sigh and pause markup, which the brain now passes through inline. mlx-audio doesn't stream Higgs, so `server/voice/higgs.py` decodes in rolling windows. With 8 frames of lookahead the output is identical to a one-shot decode (60 dB SNR). Cost: voice-to-voice median ~1.6 s (Qwen3: 0.7 s), and ~10 GB in the voice process. |
 | 19 | Her pace (2026-09-25) | Emotion tokens only; curious → Higgs `contemplation` | Pace per emotion as Higgs speed tokens (`tts.engines.higgs-tts-3.pace`); curious has no Higgs emotion | The user wanted her a little quicker, or paced by what she's saying. Measured on her voice (paired, 3 seeds × 4 lines): almost every Higgs emotion slows her (contemplation −20%, sadness −12%, helplessness −10%, affection/amusement/enthusiasm −7%); only bitterness speeds her up (+7%). She tags most replies, so live she ran slower than her own voice. The speed tokens are gentle: fast +3–8%, very_fast +12%, slow −10%, a little stronger when repeated per sentence; they don't move affection. Her replies from the 2026-09-24 session came out 10–42% quicker. |
 | 20 | Hearing and voice (2026-10-16) | Parakeet-TDT v2 STT; Higgs TTS 3 (Qwen3-TTS as a switch); a voice designed with Qwen3-TTS VoiceDesign | **MiniCPM-o 4.5** (`openbmb/MiniCPM-o-4_5`, Apache-2.0), converted to MLX 8-bit by `make models` and run in-process with mlx-vlm 0.7.2. It hears and voices her; **Gemma still writes every word**. The voice is a placeholder, MiniCPM's own default (`persona/voice/reference.wav`) | The user's call: MiniCPM-o for voice and senses, Gemma for the brain, a generic voice for now, and every old sample scrapped. Details in the 2026-10-16 section at the end. |
+| 21 | Her hearing their tone (2026-10-16) | Words only | Three signals reach Gemma: inline sound cues from MiniCPM ("(laughing)", "(sighing)", "(crying)"), plus a `their voice` context note from prosody and audeering's arousal/valence model, both read against the user's own baseline. Details in the 2026-10-16 tone section at the end. |
 
 **Estimated memory budget:** ~22–30 GB total, against a 45 GB cap.
 
@@ -111,3 +112,38 @@ Sources:
 - mlx-vlm MiniCPM-o support (speech out, non-streaming): https://github.com/Blaizzy/mlx-vlm/pull/2193
 - llama.cpp-omni (Metal, duplex, no teacher forcing): https://github.com/tc-mb/llama.cpp-omni
 - mlx-community port without speech weights: https://huggingface.co/mlx-community/MiniCPM-o-4_5-4bit
+
+## 2026-10-16 — Hearing their tone of voice (row 21)
+
+The user asked how to convey their emotions to the brain, and chose all three signals.
+
+**Sounds (MiniCPM, ~0.3 s, GPU).** After transcribing, MiniCPM is asked one question: laughing, sighing, crying,
+or none. On EARS's real nonverbal recordings it caught both laughs and the crying, and it found the sigh in a
+smoke-test clip. Screaming and yelling also came back as "laughing", which is rare in conversation. Asking about
+sound and mood in one question made both worse, and a cached follow-up turn saved nothing.
+
+The AudioSet tagger tried first (AST, int8 and fp32 ONNX) missed every real laugh at any gain. Its features
+matched transformers' reference fbank to 1e-6, so the fault is the model on this audio, not the input.
+
+**Prosody (CPU, NumPy, ~ms).** YIN pitch, pitch range, loudness, and words per second, compared with the user's
+running median. It only flags a change past a fixed bar *and* twice their own median absolute deviation, after
+5 utterances of at least 1.2 s and 4 words.
+
+**Affect (CPU, ONNX, ~125 ms per 4 s, run while MiniCPM transcribes).** audeering w2v2-L-robust-12
+(MSP-Podcast, CC BY-NC-SA 4.0, ONNX from Zenodo record 6221127). On EARS emotional freeform speech from 3 speakers:
+- valence was 0.12–0.18 for sad, disappointed or in pain, against 0.48 neutral;
+- arousal was 0.77–0.80 for angry or ecstatic, against 0.34 neutral;
+- speakers differ a lot (neutral valence ranged 0.28–0.58), hence the per-person baseline.
+
+**How the signals combine.** At most two notes per turn: the feeling first, then the biggest change. In a
+simulation with a 5-utterance baseline per speaker:
+- sadness read as down 3/3;
+- anger as tense or energized 3/3;
+- ecstasy as excited 2/3;
+- one disappointment read as upbeat;
+- neutral speech drew a pitch note in 2/3.
+
+The standing rules tell her it's a reading of a voice, and that their words count for more.
+
+**Cost.** Voice-to-voice median 2.2 s, up from 1.97 s without it. About 1 GB more RAM in the voice process.
+`senses.hearing.listen_for_sounds: false` drops the 0.3 s sound question.

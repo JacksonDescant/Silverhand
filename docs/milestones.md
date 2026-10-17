@@ -71,3 +71,12 @@ MiniCPM-o voice (Gemma's exact words) → speaker. Decision and spike numbers: `
 - Kept the `UNCLEAR_MARKER` prefix instead of a new per-turn notes channel, because the tone note it was meant for
   didn't pan out.
 - Her markup no longer reaches the voice. Emotion control is M3 work again.
+
+## Hearing their tone of voice (2026-10-16)
+- `server/voice/tone.py` and `hearing.py`: sound cues from MiniCPM ("(laughing)"). Prosody and arousal/valence
+  against the user's baseline become a `their voice` context note, at most two notes, only when something stands
+  out. The standing rules tell her how to use it.
+- Each turn's note and measured values go to `data/sessions/` (`voice`, `tone`) for calibration.
+- Voice-to-voice median 2.2 s (from 1.97 s). Details: `docs/decisions.md` row 21.
+- Also fixed: MiniCPM's ASR scoring trailer (`|||{"wer": ...}`) had been reaching Gemma, and cost ~30 tokens per
+  turn.

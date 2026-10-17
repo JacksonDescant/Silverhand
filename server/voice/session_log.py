@@ -25,6 +25,8 @@ from server.metrics.recorder import record
 @dataclass
 class Turn:
     heard: str = ""
+    voice: str = ""  # how they sounded, as told to the brain (server/voice/tone.py); empty if nothing stood out
+    tone: dict = field(default_factory=dict)  # the measured values behind it, for calibrating
     user_stopped: float | None = None
     released: float | None = None
     llm_start: float | None = None
@@ -51,12 +53,14 @@ class SessionLog:
 
     def write(self, turn: Turn, said: str, interrupted: bool) -> None:
         stages = turn.stages_ms()
-        line = {"ts": round(time.time(), 3), "heard": turn.heard, "said": said, "interrupted": interrupted,
-                "stages_ms": {k: round(v) for k, v in stages.items()}, **turn.brain}
+        line = {"ts": round(time.time(), 3), "heard": turn.heard, "voice": turn.voice, "said": said,
+                "interrupted": interrupted, "stages_ms": {k: round(v) for k, v in stages.items()}, "tone": turn.tone,
+                **turn.brain}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path, "a") as f:
             f.write(json.dumps(line) + "\n")
         if stages:
             record(f"voice-{profile_name_for(turn.brain.get('brain', '')) or 'custom'}", stages, **turn.brain)
         summary = " · ".join(f"{k} {v:.0f} ms" for k, v in stages.items())
-        logger.info(f"turn: {summary} | heard {turn.heard!r} | said {said!r}{' (cut off)' if interrupted else ''}")
+        voice = f" ({turn.voice})" if turn.voice else ""
+        logger.info(f"turn: {summary} | heard {turn.heard!r}{voice} | said {said!r}{' (cut off)' if interrupted else ''}")

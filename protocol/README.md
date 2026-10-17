@@ -54,7 +54,7 @@ what the user actually said
 
 Fields are sent **only when they change** (`ChangedContext`). The time is sent at the start of a session and again when the part of day changes. Repeating unchanged fields every turn made the model treat them as topics.
 
-Some fields are per-turn rather than persistent, and are sent only on the turn they apply to. For example, `hearing: their last words were hard to make out…` is added when MiniCPM-o's transcript confidence is under `senses.hearing.unclear_below`, so she can say "sorry, what?" (see `server/voice/hearing.py`, `UNCLEAR_MARKER`).
+Some fields are per-turn rather than persistent, and are sent only on the turn they apply to. For example, `hearing: their last words were hard to make out…` is added when MiniCPM-o's transcript confidence is under `senses.hearing.unclear_below`, so she can say "sorry, what?" (see `server/voice/hearing.py`, `UNCLEAR_MARKER`). Likewise, `their voice: sounds down, quieter than usual` is added when their tone of voice stood out against their own usual (`server/voice/tone.py`; at most two notes). Sounds they made are written inline in their message instead, the way a transcriber would: `(laughing) no way`, `(sighing)`, `(crying)`.
 
 History keeps each message exactly as it was sent, context included. Each prompt therefore extends the previous one exactly, which is what lets the MLX prefix cache reuse work on sliding-window models like Gemma 4. Later fields are memories (M4), room anchors (M5), and what the camera sees (M6).
 

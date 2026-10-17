@@ -10,6 +10,9 @@ openbmb/MiniCPM-o-4_5 (Apache-2.0), converted to MLX by `make models`. Measured 
   - StepAudio2 token2wav renders them in the reference voice.
   - Whole-utterance real-time factor is ~0.15, so it isn't streamed.
   - Her replies transcribed back matched Gemma's text word for word (WER 0).
+- Listening for sounds: asked separately, it caught every real laugh and cry in the EARS nonverbal recordings and
+  the sigh in a smoke-test clip, in ~0.3 s. Screaming and yelling also come back as "laughing", and asking about
+  sound and mood in one question got both worse.
 - Instructions ("say it amused", "speak slowly") nudged delivery at random, not in the asked direction, so her
   markup isn't passed on.
 
@@ -33,6 +36,9 @@ import numpy as np
 SAMPLE_RATE = 24000  # token2wav output
 HEARING_RATE = 16000  # what the audio encoder and the S3 tokenizer take
 TRANSCRIBE = "Please listen to the audio snippet carefully and transcribe the content."  # the model card's ASR prompt
+LISTEN = ("Listen to the speaker. Are they laughing, sighing, or crying at any point? "
+          "Answer with one word: laughing, sighing, crying, or none.")
+SOUNDS = ("laughing", "sighing", "crying")
 CLONE_VOICE = (  # mlx-vlm's voice-cloning system prompt; <audio> is the reference clip
     "Clone the voice in the provided audio prompt.\n<audio>\nAs an assistant, you will speak using this voice style."
 )
@@ -79,24 +85,39 @@ def confidence(probs: list[float]) -> float:
     return math.exp(sum(math.log(max(p, 1e-9)) for p in probs) / len(probs))
 
 
-def hear(model, processor, audio: np.ndarray, max_tokens: int = 160) -> Heard:
-    """Transcribe one utterance (16 kHz mono float32), greedily."""
+def _ask(model, processor, audio: np.ndarray, question: str, max_tokens: int):
+    """Greedy answer to a question about the audio. Yields (text piece, token probability) per token."""
     from mlx_vlm.generate.dispatch import stream_generate
     from mlx_vlm.utils import prepare_inputs
 
-    prompt = chat_prompt(processor, [{"role": "user", "content": TRANSCRIBE + "\n<audio>"}])
+    prompt = chat_prompt(processor, [{"role": "user", "content": question + "\n<audio>"}])
     inputs = prepare_inputs(processor, audio=[audio], prompts=prompt)
     extra = {k: v for k, v in inputs.items() if k not in ("input_ids", "pixel_values", "attention_mask")}
-    pieces, probs = [], []
     for step in stream_generate(model, processor, prompt, input_ids=inputs["input_ids"],
                                 mask=inputs.get("attention_mask"), pixel_values=None, max_tokens=max_tokens,
                                 temperature=0.0, **extra):
-        pieces.append(step.text)
+        prob = None
+        if step.logprobs is not None and step.token is not None:
+            prob = float(mx.exp(step.logprobs.reshape(-1)[step.token]).item())
+        yield step.text, prob
+
+
+def hear(model, processor, audio: np.ndarray, max_tokens: int = 160) -> Heard:
+    """Transcribe one utterance (16 kHz mono float32), greedily."""
+    pieces, probs = [], []
+    for piece, prob in _ask(model, processor, audio, TRANSCRIBE, max_tokens):
+        pieces.append(piece)
         if TRAILER in "".join(pieces[-3:]):
             break  # the rest would be the scoring line, and its tokens aren't part of the confidence
-        if step.logprobs is not None and step.token is not None:
-            probs.append(float(mx.exp(step.logprobs.reshape(-1)[step.token]).item()))
+        if prob is not None:
+            probs.append(prob)
     return Heard(clean_transcript("".join(pieces)), confidence(probs))
+
+
+def listen(model, processor, audio: np.ndarray) -> str | None:
+    """'laughing', 'sighing' or 'crying' if they did, else None."""
+    answer = clean_transcript("".join(piece for piece, _ in _ask(model, processor, audio[-HEARING_RATE * 8 :], LISTEN, 4)))
+    return next((sound for sound in SOUNDS if sound in answer.lower()), None)
 
 
 def speech_prompt(processor, text: str, *, heard: str = "", said_before: str = "") -> str:

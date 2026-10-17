@@ -40,6 +40,7 @@ from server.voice import minicpm, mlx_thread
 from server.voice.brain import BrainProcessor, GreetFrame
 from server.voice.hearing import MiniCPMHearing
 from server.voice.speech import MiniCPMSpeech
+from server.voice.tone import AffectModel, Tone
 
 
 @lru_cache(maxsize=1)
@@ -63,6 +64,15 @@ def load_voice() -> minicpm.Voice:
         speech_tokenizer_dir=local_model_path(senses["speech_tokenizer"])))
 
 
+@lru_cache(maxsize=1)
+def load_affect() -> AffectModel | None:
+    model_dir = repo_path(load_config()["senses"]["tone"]["affect_model"])
+    if not (model_dir / "model.onnx").exists():
+        logger.warning(f"{model_dir} is missing (`make models`): tone of voice without arousal/valence")
+        return None
+    return AffectModel(model_dir)
+
+
 @dataclass
 class VoiceStages:
     """Everything between audio in and audio out. The browser bot and scripts/voice_smoke.py share it."""
@@ -80,11 +90,14 @@ class VoiceStages:
 def build_stages() -> VoiceStages:
     cfg = load_config()
     model, processor = load_senses()
-    hearing = MiniCPMHearing(model=model, processor=processor, unclear_below=cfg["senses"]["hearing"]["unclear_below"])
+    hearing = MiniCPMHearing(model=model, processor=processor, unclear_below=cfg["senses"]["hearing"]["unclear_below"],
+                             tone=Tone(load_affect()),  # their usual is learned per session
+                             listen_for_sounds=cfg["senses"]["hearing"]["listen_for_sounds"])
     brain = BrainProcessor(
         client=BrainClient(),
         stable_prefix=load_stable_prefix(repo_path(cfg["persona"]["character_file"])),
         keep_gpu_warm=cfg["voice"]["keep_gpu_warm"],
+        take_readings=hearing.take_readings,
     )
     speech = MiniCPMSpeech(voice=load_voice(), heard=lambda: brain.replying_to,
                            chunk_growth=cfg["senses"]["speech"]["chunk_growth"])
@@ -142,6 +155,7 @@ def main() -> None:
     cfg = load_config()
     logger.info("loading MiniCPM-o…")
     load_voice()  # cached: every session shares it
+    load_affect()
     if "-t" not in sys.argv and "--transport" not in sys.argv:
         sys.argv += ["-t", "webrtc"]
     if "--host" not in sys.argv:

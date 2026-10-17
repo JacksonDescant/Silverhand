@@ -112,9 +112,10 @@ speech, holds the words exactly, and runs at ~0.15× real time. But it takes no 
    `maisterr/pipecat-backchannel`. This replaces most of what full duplex (M8) would have added.
 5. **Speculative generation:** when Smart Turn confidence rises above a threshold, transcribe the audio so far and
    start the brain's prefill. Discard the result if the user keeps talking.
-6. **How they sound.** MiniCPM ignores tone instructions while transcribing. A separate "how does the speaker
-   sound?" pass costs ~0.26 s and misjudged half the spike's clips. Retry with real recordings of the user (laughing,
-   tired, upset) before wiring it into the context block.
+6. **How they sound.** Built on 2026-10-16 (`server/voice/tone.py`, decisions row 21). It sends sound cues from
+   MiniCPM, plus a `their voice` note from prosody and arousal/valence against the user's own baseline. Still to
+   do: tune the thresholds on the user's real sessions (each turn's values are in `data/sessions/`), and keep
+   their baseline across sessions with memory (M4).
 7. **8-bit vs 4-bit by ear.** 4-bit hears ~160 ms faster (0.32 s vs 0.48 s) and saves ~4 GB. Keep it only if the
    voice is indistinguishable.
 8. Emit body tags as intent events on an internal bus. There is no client yet, so log them. Include `nod` as a
