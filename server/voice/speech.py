@@ -17,6 +17,7 @@ from pipecat.transcriptions.language import Language
 
 from server.voice import minicpm, mlx_thread
 from server.voice.aggregation import GrowingChunkAggregator
+from server.voice.pacing import stretch
 
 
 def _pcm16(audio: np.ndarray) -> bytes:
@@ -24,13 +25,15 @@ def _pcm16(audio: np.ndarray) -> bytes:
 
 
 class MiniCPMSpeech(TTSService):
-    def __init__(self, *, voice: minicpm.Voice, heard: Callable[[], str], chunk_growth: float = 3.0, **kwargs):
+    def __init__(self, *, voice: minicpm.Voice, heard: Callable[[], str], chunk_growth: float = 3.0, speed: float = 1.0,
+                 **kwargs):
         settings = TTSSettings(model="MiniCPM-o-4_5", voice="reference", language=Language.EN)
         super().__init__(push_start_frame=True, push_stop_frames=True, sample_rate=minicpm.SAMPLE_RATE,
                          settings=settings, **kwargs)
         self._text_aggregator = GrowingChunkAggregator(growth=chunk_growth)
         self._voice = voice
         self._heard = heard  # what the reply in progress answers
+        self._speed = speed  # her speaking rate, applied to the audio (pacing.py)
         self._said: dict[str, str] = {}  # context_id -> what she has said of that reply so far
 
     def can_generate_metrics(self) -> bool:
@@ -39,8 +42,8 @@ class MiniCPMSpeech(TTSService):
     async def _audio(self, text: str, context_id: str) -> AsyncIterator[bytes]:
         said_before = self._said.get(context_id, "")
         self._said = {context_id: f"{said_before} {text}".strip()}
-        audio = await mlx_thread.run(lambda: _pcm16(self._voice.speak(text, heard=self._heard(),
-                                                                      said_before=said_before)))
+        audio = await mlx_thread.run(lambda: _pcm16(stretch(
+            self._voice.speak(text, heard=self._heard(), said_before=said_before), self._speed)))
         yield audio
 
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame | None, None]:

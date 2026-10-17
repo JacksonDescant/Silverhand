@@ -100,7 +100,7 @@ def build_stages() -> VoiceStages:
         take_readings=hearing.take_readings,
     )
     speech = MiniCPMSpeech(voice=load_voice(), heard=lambda: brain.replying_to,
-                           chunk_growth=cfg["senses"]["speech"]["chunk_growth"])
+                           chunk_growth=cfg["senses"]["speech"]["chunk_growth"], speed=cfg["senses"]["speech"]["speed"])
     vad, turn = cfg["turn"]["vad"], cfg["turn"]["smart_turn"]
     user_agg, assistant_agg = LLMContextAggregatorPair(
         LLMContext(),  # only carries the user's words to the brain; the brain keeps the real history

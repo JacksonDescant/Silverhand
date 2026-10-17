@@ -152,3 +152,14 @@ The standing rules tell her it's a reading of a voice, and that their words coun
 came from EARS (Meta, CC BY-NC 4.0): women aged 18–25, native American English, recorded for speech research. Each
 voiced 4 of her lines through MiniCPM; all 13 kept the words exact, at 142–191 wpm. The user picked **p056** (166 wpm)
 and the other candidates were removed.
+
+**Her speaking rate (2026-10-16).** The user said p056 sounded like "half speed" and meant words per minute, not
+gaps. MiniCPM takes no speed instruction, so the audio is time-compressed with WSOLA, which keeps the pitch
+(`server/voice/pacing.py`, `senses.speech.speed`). On 3 of her lines:
+- as is: 160 wpm;
+- 1.15×: 184 wpm;
+- 1.3×: 208 wpm;
+- 1.45×: 233 wpm.
+
+Her words were heard back exactly at every speed. Speeding up the reference clip instead only reached 174–188 wpm.
+The default is 1.3×.
