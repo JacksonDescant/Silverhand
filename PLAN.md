@@ -276,6 +276,19 @@ Most of the human-likeness value comes from "duplex-lite" in M3: listening backc
 
 ---
 
+## M8b — Generated body motion (watch-list, not scheduled)
+
+The user's idea is for her to move her body herself, without a clip library. As of 2026-10-17 she moves with
+Mixamo clips (`docs/animations.md`), and the AI decides what and when (decisions row 24). The candidates to revisit:
+- **Text to motion, streaming:** [FloodDiffusion](https://github.com/ShandaAI/FloodDiffusion) (~50 fps) and
+  [DART](https://github.com/zkf1997/DART). She could describe a movement ("rubs the back of her neck") and get it.
+- **Speech to gestures:** [LiveGesture](https://cvpr.thecvf.com/virtual/2026/poster/36398) (CVPR 2026),
+  streaming full-body gestures from her voice, with no fixed list of gestures.
+
+**Re-evaluate when** one runs on Apple Silicon (MPS or MLX, no CUDA-only kernels) fast enough to stream, inside the
+memory budget. Start with the expressive upper-body layer; walking and sitting stay on clips, because they must
+land on the real floor and couch. The protocol already carries free-form gesture names.
+
 ## M9 — Personality fine-tune (optional)
 
 **Tasks**
