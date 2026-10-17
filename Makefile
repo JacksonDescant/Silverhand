@@ -1,4 +1,4 @@
-.PHONY: setup models server chat voice voice-smoke bench persona-check test check
+.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -24,6 +24,19 @@ chat:  ## text chat with the persona (needs `make server` running)
 
 voice:  ## voice loop: talk to her in Chrome at http://localhost:7860 (needs `make server` running)
 	uv run python -m server.voice.bot
+
+livekit:  ## the LiveKit server for the headset (dev keys, LAN only); leave it running in its own terminal
+	@command -v livekit-server >/dev/null || { echo "livekit-server not found: brew install livekit"; exit 1; }
+	livekit-server --dev --bind 0.0.0.0 --node-ip $$(ipconfig getifaddr en0 || ipconfig getifaddr en1)
+
+headset:  ## voice loop reachable from the Quest over LiveKit (needs `make server` and `make livekit`); Chrome still works
+	uv run python -m server.voice.bot --headset
+
+body-smoke:  ## fake headset over LiveKit: room + poses + recorded speech in; checks her audio, intents and timing
+	uv run python -m scripts.body_smoke
+
+csharp:  ## regenerate the Unity client's protocol classes from server/protocol/messages.py
+	uv run python -m scripts.gen_csharp
 
 voice-smoke:  ## scripted voice test: recorded user speech in; her replies timed, checked for stalls, transcribed back
 	uv run python -m scripts.voice_smoke

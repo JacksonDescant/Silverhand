@@ -1,0 +1,226 @@
+import math
+import random
+
+import pytest
+
+from server.body.director import BodyDirector
+from server.body.intents import from_tag
+from server.body.world import WorldState, angle_diff, forward_yaw
+from server.brain.tags import Body, Emotion, Vocal
+from server.config import load_config
+from server.protocol.messages import Anchor, BodyState, HeadPose, Hello, Intent, Quat, Room, Seat, Vec3
+from server.voice.body import SpeechCueFrame
+from server.voice.speech import interleave_cues
+
+CFG = load_config()["body"]
+
+
+def yaw_quat(degrees: float) -> Quat:
+    half = math.radians(degrees) / 2
+    return Quat(x=0, y=math.sin(half), z=0, w=math.cos(half))
+
+
+def room_world(her=(0.0, 0.0, 1.8), posture="standing", head_y=1.6, user_yaw=0.0) -> WorldState:
+    """The user at the origin facing +Z; her `her` metres away; a couch to their right and a table ahead."""
+    world = WorldState()
+    world.apply(Hello(client="test", avatar_height=1.68))
+    world.apply(Room(anchors=[
+        Anchor(id="couch_1", label="couch", center=Vec3(x=2.5, y=0.4, z=0.5), size=Vec3(x=2, y=0.8, z=0.9), yaw=-90,
+               seats=[Seat(position=Vec3(x=2.4, y=0.45, z=0.5), yaw=-90)]),
+        Anchor(id="table_1", label="table", center=Vec3(x=0, y=0.4, z=3), size=Vec3(x=1, y=0.8, z=0.6), yaw=0),
+        Anchor(id="wall_face_1", label="wall_face", center=Vec3(x=0, y=1.3, z=4), size=Vec3(x=5, y=2.6, z=0), yaw=0),
+    ]))
+    world.apply(HeadPose(head_position=Vec3(x=0, y=1.65, z=0), head_rotation=yaw_quat(user_yaw), t=0))
+    if head_y != 1.65:
+        world.apply(HeadPose(head_position=Vec3(x=0, y=head_y, z=0), head_rotation=yaw_quat(user_yaw), t=1))
+    world.apply(BodyState(position=Vec3(x=her[0], y=her[1], z=her[2]), yaw=180, posture=posture))
+    return world
+
+
+# World
+
+
+def test_forward_yaw_and_angle_diff():
+    assert forward_yaw(yaw_quat(0)) == pytest.approx(0, abs=1e-6)
+    assert forward_yaw(yaw_quat(90)) == pytest.approx(90)
+    assert angle_diff(350, 10) == pytest.approx(-20)
+    assert angle_diff(10, 350) == pytest.approx(20)
+
+
+def test_world_describes_room_her_and_them():
+    world = room_world(her=(0.3, 0, 2.2), head_y=1.0)
+    fields, keys = world.context()
+    assert fields["room"] == "couch_1 (couch), table_1 (table)"  # walls are structure, not things
+    assert fields["you"] == "standing near table_1, a couple of metres from them"
+    assert fields["them"] == "sitting"
+    assert keys["room"] == "couch_1,table_1,wall_face_1"
+
+
+def test_world_says_nothing_until_a_body_says_hello():
+    assert WorldState().context() == ({}, {})
+
+
+def test_her_bearing_off_their_gaze():
+    assert room_world(her=(0, 0, 2)).her_bearing() == pytest.approx(0, abs=1e-6)
+    assert room_world(her=(2, 0, 0)).her_bearing() == pytest.approx(90)
+
+
+# Tags -> intents
+
+
+def test_tags_become_intents_and_unknown_targets_are_dropped():
+    world = room_world()
+    sit, _ = from_tag(Body("move", "sit_on:couch_1"), world)
+    assert (sit.layer, sit.action, sit.target.anchor, sit.source) == ("locomotion", "sit_on", "couch_1", "brain")
+    stand, _ = from_tag(Body("move", "stand_up"), world)
+    assert stand.action == "stand" and stand.target is None
+    look, _ = from_tag(Body("look", "table_1"), world, look_seconds=2.5)
+    assert (look.layer, look.duration) == ("gaze", 2.5)
+    back, _ = from_tag(Body("look", "user"), world)
+    assert back.target.kind == "user" and back.duration == 0
+    missing, why = from_tag(Body("move", "walk_to:couch_9"), world)
+    assert missing is None and "couch_9" in why
+    assert from_tag(Body("move", "teleport:couch_1"), world)[0] is None
+
+
+def test_emotions_gestures_and_sounds():
+    world = room_world()
+    assert from_tag(Emotion("wry"), world)[0].name == "wry"
+    shrug, _ = from_tag(Body("gesture", "shrug"), world)
+    assert (shrug.layer, shrug.name) == ("gesture", "shrug")
+    laugh, _ = from_tag(Vocal("laugh"), world)
+    assert laugh.name == "laugh"
+
+
+# Director
+
+
+class Recorder:
+    def __init__(self, world, seed=1):
+        self.sent: list[Intent] = []
+        self.director = BodyDirector(world, self.sent.append, CFG, rng=random.Random(seed))
+
+    def actions(self, layer=None):
+        return [(i.action, i.name or (i.target.anchor or i.target.kind if i.target else "")) for i in self.sent
+                if layer is None or i.layer == layer]
+
+
+def test_looks_at_them_when_they_talk_and_when_she_speaks():
+    rec = Recorder(room_world())
+    rec.director.user_started(10)
+    assert rec.actions("gaze")[-1] == ("look_at", "user")
+    rec.director.user_turn_ended(12)
+    rec.director.bot_started(13)
+    assert rec.sent[-1].target.kind == "user"
+
+
+def test_nods_at_a_mid_turn_pause_with_a_rate_limit():
+    cfg = {**CFG, "nod": {**CFG["nod"], "chance": 1.0}}
+    sent = []
+    d = BodyDirector(room_world(), sent.append, cfg, rng=random.Random(0))
+    d.user_started(0)
+    d.user_paused(1.0)
+    d.tick(1.2)  # not long enough yet
+    assert not [i for i in sent if i.name == "nod"]
+    d.tick(1.5)
+    assert [i.name for i in sent if i.name == "nod"] == ["nod"]
+    d.user_resumed(1.6)
+    d.user_paused(2.0)
+    d.tick(2.5)  # within min_gap_secs of the last nod
+    assert len([i for i in sent if i.name == "nod"]) == 1
+
+
+def test_drifts_out_of_the_middle_of_their_view_in_a_lull():
+    world = room_world(her=(0, 0, 1.8))  # straight ahead of them
+    rec = Recorder(world)
+    rec.director.bot_started(0)
+    rec.director.bot_stopped(5)
+    rec.director.tick(10)
+    assert not rec.actions("locomotion")  # lull too short
+    rec.director.tick(5 + CFG["placement"]["drift_after_secs"] + 1)
+    walk = [i for i in rec.sent if i.layer == "locomotion"][-1]
+    assert walk.action == "walk_to" and walk.source == "director"
+    bearing = abs(angle_diff(math.degrees(math.atan2(walk.target.point.x, walk.target.point.z)), 0))
+    low, high = CFG["placement"]["periphery_deg"]
+    assert low - 0.5 <= bearing <= high + 0.5
+    rec.director.tick(5 + CFG["placement"]["drift_after_secs"] + 2)
+    assert len(rec.actions("locomotion")) == 1  # waits for the walk to finish, then dwells
+
+
+def test_sits_after_a_long_lull_but_not_when_the_brain_just_moved_her():
+    world = room_world(her=(1.8, 0, 1.2))  # already off to the side, near the couch
+    rec = Recorder(world)
+    rec.director.bot_stopped(0)
+    rec.director.phase = "idle"
+    rec.director.tick(CFG["placement"]["sit_after_secs"] + 1)
+    assert rec.actions("locomotion") == [("sit_on", "couch_1")]
+
+    rec2 = Recorder(room_world(her=(1.8, 0, 1.2)))
+    moved_at = CFG["placement"]["sit_after_secs"] - 30  # she walked over by tag half a minute ago
+    rec2.director.brain_intent(Intent(id="b1", layer="locomotion", action="walk_to", source="brain"), moved_at)
+    rec2.director.tick(CFG["placement"]["sit_after_secs"] + 1)
+    assert rec2.actions("locomotion") == []
+
+
+def test_comes_closer_when_too_far_to_talk():
+    rec = Recorder(room_world(her=(0, 0, 5)))
+    rec.director.user_started(0)
+    rec.director.tick(1)
+    walk = [i for i in rec.sent if i.layer == "locomotion"][-1]
+    distance = math.hypot(walk.target.point.x, walk.target.point.z)
+    assert CFG["placement"]["distance_m"][0] - 0.01 <= distance <= CFG["placement"]["distance_m"][1] + 0.01
+
+
+def test_failed_walks_flip_sides_then_back_off():
+    rec = Recorder(room_world())
+    d = rec.director
+    for n in range(3):
+        d._moving = f"d{n}"
+        d.intent_status(f"d{n}", "failed", 100)
+    assert d._backoff_until == 160
+
+
+def test_director_is_silent_without_a_body():
+    sent = []
+    BodyDirector(WorldState(), sent.append, CFG).tick(100)
+    assert sent == []
+
+
+# Cue timing
+
+
+def cue(offset: int, name: str) -> SpeechCueFrame:
+    return SpeechCueFrame(message={"type": "intent", "name": name}, offset=offset)
+
+
+def test_cues_split_audio_at_their_place_in_the_text():
+    pcm = bytes(range(200)) * 2  # 400 bytes = 200 samples
+    parts = interleave_cues(pcm, start=10, length=20, cues=[cue(20, "mid"), cue(10, "first"), cue(31, "end")])
+    assert parts[0] == {"type": "intent", "name": "first"}
+    assert parts[1] == pcm[:200] and parts[2]["name"] == "mid"
+    assert parts[3] == pcm[200:] and parts[4]["name"] == "end"
+    assert interleave_cues(pcm, 0, 5, []) == [pcm]
+    late = interleave_cues(pcm, start=50, length=10, cues=[cue(3, "late")])
+    assert late[0]["name"] == "late" and late[1] == pcm  # a cue that arrived after its chunk goes first
+
+
+def test_brain_marks_where_tags_fall_in_her_speech():
+    import asyncio
+
+    from server.brain.client import BrainClient
+    from server.brain.tags import TagParser
+    from server.voice.body import TagCueFrame
+    from server.voice.brain import BrainProcessor
+
+    brain = BrainProcessor(client=BrainClient(), stable_prefix="p", keep_gpu_warm=False)
+    pushed = []
+
+    async def push(frame, direction=None):
+        pushed.append(frame)
+
+    brain.push_frame = push
+    parser = TagParser()
+    events = parser.feed("<emotion=wry> Fine. <gesture=shrug> Whatever [smirks] you say.") + parser.flush()
+    asyncio.run(brain._push_events(events))
+    cues = [(type(f.event).__name__, f.offset) for f in pushed if isinstance(f, TagCueFrame)]
+    assert cues == [("Emotion", 0), ("Body", len("Fine. "))]  # the unknown [smirks] is dropped, not cued

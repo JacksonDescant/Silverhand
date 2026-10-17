@@ -5,12 +5,12 @@ It keeps the M1 conversation design instead of Pipecat's own context:
 - a context block only when something changed,
 - history exactly as sent, so the MLX prefix cache hits every turn.
 
-Tags are parsed out of the stream, so her voice gets clean speech; the tags are logged until the body
-exists (M5).
+Tags are parsed out of the stream, so her voice gets clean speech. Body, emotion and sound tags go on as
+TagCueFrame, marked with where they fall in her speech, for the body (server/voice/body.py).
 
 Input: LLMContextFrame from the user aggregator (only the last user message is used), or GreetFrame when
 someone connects, so she speaks first like a person who notices you walk in.
-Output: LLMFullResponseStartFrame, LLMTextFrame (clean speech), LLMFullResponseEndFrame.
+Output: LLMFullResponseStartFrame, LLMTextFrame (clean speech), TagCueFrame, LLMFullResponseEndFrame.
 
 History records what she actually said:
 - A reply that finishes normally is committed raw, with tags, so the model keeps seeing its own markup.
@@ -45,8 +45,9 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from server.brain.client import BrainClient
 from server.brain.prompt import NO_MEMORIES, ChangedContext, Conversation, describe_time, part_of_day
-from server.brain.tags import Event, TagParser, Text, describe, parse_all
+from server.brain.tags import Dropped, Event, TagParser, Text, describe, parse_all
 from server.voice import mlx_thread
+from server.voice.body import TagCueFrame
 from server.voice.hearing import UNCLEAR_MARKER
 from server.voice.session_log import SessionLog, Turn
 from server.voice.tone import Reading, voice_note
@@ -77,10 +78,13 @@ def last_user_text(context) -> str:
 
 class BrainProcessor(FrameProcessor):
     def __init__(self, *, client: BrainClient, stable_prefix: str, keep_gpu_warm: bool,
-                 take_readings: Callable[[], list[Reading]] | None = None, **kwargs):
+                 take_readings: Callable[[], list[Reading]] | None = None,
+                 body_context: Callable[[], tuple[dict[str, str], dict[str, str]]] | None = None, **kwargs):
         super().__init__(**kwargs)
         self._client = client
         self._take_readings = take_readings  # how they sounded (hearing.py), per turn
+        self._body_context = body_context  # room, where she is, where they are (server/body/world.py)
+        self._reply_chars = 0  # clean speech so far in the current reply: where her tags fall
         self._convo = Conversation(stable_prefix)
         self._context = ChangedContext()
         self._keep_gpu_warm = keep_gpu_warm
@@ -170,9 +174,12 @@ class BrainProcessor(FrameProcessor):
     async def _push_events(self, events: list[Event]) -> None:
         for event in events:
             if isinstance(event, Text):
+                self._reply_chars += len(event.text)
                 await self.push_frame(LLMTextFrame(event.text))
-            else:
-                logger.debug(f"tag {describe(event)}")  # emotion and body intents go to the client in M5
+                continue
+            logger.debug(f"tag {describe(event)}")
+            if not isinstance(event, Dropped):
+                await self.push_frame(TagCueFrame(event=event, offset=self._reply_chars))
 
     async def _respond(self, text: str, extra_fields: dict[str, str] | None = None) -> None:
         text, unclear = split_unclear(text)
@@ -185,7 +192,9 @@ class BrainProcessor(FrameProcessor):
             return
 
         now = datetime.now()
-        fields = self._context({"time": describe_time(now), "memories": NO_MEMORIES}, keys={"time": part_of_day(now)})
+        body_fields, body_keys = self._body_context() if self._body_context else ({}, {})
+        fields = self._context({"time": describe_time(now), "memories": NO_MEMORIES, **body_fields},
+                               keys={"time": part_of_day(now), **body_keys})
         fields.update(extra_fields or {})
         if unclear:
             fields["hearing"] = UNCLEAR_NOTE
@@ -204,6 +213,7 @@ class BrainProcessor(FrameProcessor):
         self.replying_to = turn.heard
         self._replying = turn
         parser = TagParser()
+        self._reply_chars = 0
 
         await self.push_frame(LLMFullResponseStartFrame())
         await self.start_ttfb_metrics()

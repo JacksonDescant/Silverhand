@@ -1,10 +1,16 @@
-"""Local voice loop (`make voice`): talk to her from Chrome at http://localhost:7860.
+"""Voice loop: talk to her from Chrome (`make voice`) or from the headset (`make headset`).
 
     make server     # the brain, in its own terminal (BRAIN=dense to switch)
     make voice      # then open http://localhost:7860 in Chrome and connect
+    make livekit    # headset only: the LiveKit server, in its own terminal
+    make headset    # like `make voice`, but reachable from the Quest on the LAN, over LiveKit
 
 Pipeline:
-    mic → MiniCPM-o hearing → user turn (Silero VAD + Smart Turn v3.2) → Gemma (brain) → MiniCPM-o voice → speaker
+    mic → MiniCPM-o hearing → user turn (Silero VAD + Smart Turn v3.2) → Gemma (brain) → body → MiniCPM-o voice → speaker
+
+The headset asks the runner for a session (POST /start {"transport": "livekit"}), gets back a LiveKit url and
+token, and joins the room the bot is in. Its data-channel messages (protocol/README.md) go to the body stage
+(server/voice/body.py), which sends her intents back. The browser client never says hello, so it gets no body.
 
 Gemma writes every word; MiniCPM-o only hears and speaks. Chrome's echo cancellation keeps her voice from the
 laptop speakers out of the mic, so interruptions work without headphones. She greets you when you connect.
@@ -12,6 +18,8 @@ Each turn (what she heard, what she said, timings) is logged to data/sessions/<s
 timings to data/metrics/voice-<brain profile>.jsonl (`make bench`).
 """
 
+import os
+import socket
 import sys
 from dataclasses import dataclass
 from functools import lru_cache
@@ -26,17 +34,20 @@ from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair, LLMUserAggregatorParams
 from pipecat.processors.frame_processor import FrameProcessor
-from pipecat.runner.types import RunnerArguments
+from pipecat.runner.types import LiveKitRunnerArguments, RunnerArguments
 from pipecat.transports.base_transport import TransportParams
+from pipecat.transports.livekit.transport import LiveKitParams, LiveKitTransport
 from pipecat.transports.smallwebrtc.transport import SmallWebRTCTransport
 from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
+from server.body.world import WorldState
 from server.brain.client import BrainClient
 from server.brain.prompt import load_stable_prefix
 from server.config import load_config, local_model_path, repo_path, senses_model_dir
 from server.voice import minicpm, mlx_thread
+from server.voice.body import BodyBridge
 from server.voice.brain import BrainProcessor, GreetFrame
 from server.voice.hearing import MiniCPMHearing
 from server.voice.speech import MiniCPMSpeech
@@ -80,11 +91,13 @@ class VoiceStages:
     hearing: MiniCPMHearing
     user_agg: FrameProcessor
     brain: BrainProcessor
+    body: BodyBridge
     speech: MiniCPMSpeech
     assistant_agg: FrameProcessor
 
     def pipeline(self, audio_in: FrameProcessor, audio_out: FrameProcessor) -> Pipeline:
-        return Pipeline([audio_in, self.hearing, self.user_agg, self.brain, self.speech, audio_out, self.assistant_agg])
+        return Pipeline([audio_in, self.hearing, self.user_agg, self.brain, self.body, self.speech, audio_out,
+                         self.assistant_agg])
 
 
 def build_stages() -> VoiceStages:
@@ -93,12 +106,15 @@ def build_stages() -> VoiceStages:
     hearing = MiniCPMHearing(model=model, processor=processor, unclear_below=cfg["senses"]["hearing"]["unclear_below"],
                              tone=Tone(load_affect()),  # their usual is learned per session
                              listen_for_sounds=cfg["senses"]["hearing"]["listen_for_sounds"])
+    world = WorldState()
     brain = BrainProcessor(
         client=BrainClient(),
         stable_prefix=load_stable_prefix(repo_path(cfg["persona"]["character_file"])),
         keep_gpu_warm=cfg["voice"]["keep_gpu_warm"],
         take_readings=hearing.take_readings,
+        body_context=world.context,
     )
+    body = BodyBridge(world=world, cfg=cfg["body"], log_path=brain.session.path.with_suffix(".body.jsonl"))
     speech = MiniCPMSpeech(voice=load_voice(), heard=lambda: brain.replying_to,
                            chunk_growth=cfg["senses"]["speech"]["chunk_growth"], speed=cfg["senses"]["speech"]["speed"])
     vad, turn = cfg["turn"]["vad"], cfg["turn"]["smart_turn"]
@@ -122,19 +138,31 @@ def build_stages() -> VoiceStages:
     async def on_assistant_turn_stopped(aggregator, message):
         brain.assistant_turn_stopped(message.content, message.interrupted)
 
-    return VoiceStages(hearing, user_agg, brain, speech, assistant_agg)
+    return VoiceStages(hearing, user_agg, brain, body, speech, assistant_agg)
+
+
+def make_transport(runner_args: RunnerArguments):
+    """LiveKit for the headset, SmallWebRTC for the browser. Returns (transport, uses the RTVI client protocol)."""
+    if isinstance(runner_args, LiveKitRunnerArguments):
+        params = LiveKitParams(audio_in_enabled=True, audio_out_enabled=True)
+        return LiveKitTransport(url=runner_args.url, token=runner_args.token, room_name=runner_args.room_name,
+                                params=params), False
+    params = TransportParams(audio_in_enabled=True, audio_out_enabled=True)
+    return SmallWebRTCTransport(webrtc_connection=runner_args.webrtc_connection, params=params), True
 
 
 async def bot(runner_args: RunnerArguments):
     stages = build_stages()
-    transport = SmallWebRTCTransport(
-        webrtc_connection=runner_args.webrtc_connection,
-        params=TransportParams(audio_in_enabled=True, audio_out_enabled=True),
-    )
+    transport, rtvi = make_transport(runner_args)
     worker = PipelineWorker(
         stages.pipeline(transport.input(), transport.output()),
         params=PipelineParams(enable_metrics=True, report_only_initial_ttfb=False),
+        enable_rtvi=rtvi,  # the browser's prebuilt client speaks RTVI; the headset speaks protocol/README.md
     )
+
+    @transport.event_handler("on_app_message")
+    async def on_app_message(transport, message, sender):
+        await stages.body.handle_client_message(message)
 
     @transport.event_handler("on_client_connected")
     async def on_connected(transport, client):
@@ -151,15 +179,38 @@ async def bot(runner_args: RunnerArguments):
     await runner.run()
 
 
+def lan_ip() -> str:
+    """This Mac's address on the local network (no packet is sent)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+
+
+def setup_headset() -> str:
+    """Point Pipecat's runner at the local LiveKit server. Returns the address the headset should use."""
+    livekit = load_config()["transport"]["livekit"]
+    host = lan_ip() if livekit["host"] == "auto" else livekit["host"]
+    os.environ.setdefault("LIVEKIT_URL", f"ws://{host}:{livekit['port']}")
+    os.environ.setdefault("LIVEKIT_API_KEY", livekit["api_key"])
+    os.environ.setdefault("LIVEKIT_API_SECRET", livekit["api_secret"])
+    return host
+
+
 def main() -> None:
     cfg = load_config()
+    headset = "--headset" in sys.argv
+    if headset:
+        sys.argv.remove("--headset")
+        host = setup_headset()
+        logger.info(f"headset: POST http://{host}:{cfg['transport']['port']}/start {{\"transport\": \"livekit\"}}"
+                    f" (LiveKit at {os.environ['LIVEKIT_URL']}; run `make livekit` first)")
     logger.info("loading MiniCPM-o…")
     load_voice()  # cached: every session shares it
     load_affect()
-    if "-t" not in sys.argv and "--transport" not in sys.argv:
-        sys.argv += ["-t", "webrtc"]
+    if not headset and "-t" not in sys.argv and "--transport" not in sys.argv:
+        sys.argv += ["-t", "webrtc"]  # browser only; the headset mode serves both
     if "--host" not in sys.argv:
-        sys.argv += ["--host", cfg["transport"]["host"]]
+        sys.argv += ["--host", "0.0.0.0" if headset else cfg["transport"]["host"]]
     if "--port" not in sys.argv:
         sys.argv += ["--port", str(cfg["transport"]["port"])]
 

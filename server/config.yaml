@@ -57,9 +57,39 @@ memory:
   top_k: 6
   hot_path_budget_ms: 60
 
-transport:                           # SmallWebRTC + Pipecat's browser client in Chrome (echo cancellation)
-  host: 127.0.0.1
-  port: 7860
+transport:                           # browser: SmallWebRTC + Pipecat's client in Chrome (echo cancellation). Headset: LiveKit
+  host: 127.0.0.1                    # `make voice`: this Mac only. `make headset` binds 0.0.0.0 so the Quest can reach it
+  port: 7860                         # the headset POSTs {"transport": "livekit"} to /start here and gets a LiveKit url + token
+  livekit:                           # `make livekit` runs livekit-server --dev (native, Homebrew); dev credentials, LAN only
+    port: 7880
+    host: auto                       # the address the headset dials: auto = this Mac's LAN IP
+    api_key: devkey
+    api_secret: secret
+
+body:                                # her body on the headset (docs/m5-body.md). Tags move her; the director does the rest
+  tick_secs: 0.2                     # how often the director looks at the conversation and the room (server/body/director.py)
+  brain_look_secs: 3.0               # <look=couch_1> holds this long, then her gaze returns to them
+  brain_move_lock_secs: 120          # after she moves herself by tag, the director leaves her where she put herself
+  gaze:
+    think_away_chance: 0.6           # she looks up and away while working out what to say...
+    think_away_secs: 1.2             # ...and back when she starts speaking
+    listen_aversion_every_secs: [6, 14]   # brief look-aways while they talk (constant eye contact reads as staring)
+    listen_aversion_secs: 0.8
+    lull_glance_every_secs: [6, 15]  # in a lull she glances at things in the room, or back at them
+    lull_glance_secs: [2, 4]
+  nod:
+    pause_secs: 0.35                 # they pause mid-turn this long: maybe a nod
+    chance: 0.5
+    min_gap_secs: 4
+  placement:
+    distance_m: [1.4, 2.2]           # how far from them she likes to stand
+    too_close_m: 0.7
+    too_far_m: 3.5                   # farther than this while talking: she comes closer
+    periphery_deg: [30, 60]          # in a lull she drifts this far off their gaze
+    drift_after_secs: 25
+    dwell_secs: 45                   # stays put at least this long after moving
+    sit_after_secs: 180              # a lull this long with a seat within reach: she sits
+    seat_within_m: 4.0
 
 voice:
   keep_gpu_warm: true                # tiny GPU work while the user speaks, so the brain isn't clocked down at turn end
