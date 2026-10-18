@@ -16,7 +16,8 @@ namespace Silverhand.Body
     /// - locomotion: walk on the room's NavMesh (MRUK SceneNavigation), sit on a couch seat, lean on a wall or
     ///   table, stand up, turn;
     /// - gaze: head and eyes on the user by default (humanoid IK); glances at anchors or points for a while;
-    /// - gesture: an upper-body clip (nod, shrug, wave…) over whatever else she's doing.
+    /// - gesture: nods, head shakes, shrugs, laughs and sighs done on her bones (BoneGestures); a wave or a point is an
+    ///   arm clip. Either plays over whatever else she's doing.
     /// Between intents: she turns to face the user when they've moved round her. Standing, her body is real
     /// conversation mocap (the Stance layer): calm clips while she listens or idles, talking clips while her
     /// voice is playing, crossfaded one into the next. Without the mocap she shifts her weight now and then and
@@ -27,11 +28,11 @@ namespace Silverhand.Body
     [RequireComponent(typeof(Animator), typeof(NavMeshAgent))]
     public class HumanoidBody : MonoBehaviour
     {
-        /// <summary>Gesture names from her tags -> the clip that shows them (Editor/BodyAnimation.cs uses this too).</summary>
+        /// <summary>Gesture names from her tags -> the clip that shows them (Editor/BodyAnimation.cs uses this too). The
+        /// rest (nod, shake_head, shrug, laugh, chuckle, sigh) are BoneGestures.</summary>
         public static readonly Dictionary<string, string> GestureClips = new()
         {
-            ["nod"] = "nod", ["shake_head"] = "shake_head", ["shrug"] = "shrug", ["wave"] = "wave",
-            ["point"] = "point", ["laugh"] = "laugh", ["chuckle"] = "laugh",
+            ["wave"] = "wave", ["point"] = "point",
         };
 
         [SerializeField] SilverhandConnection connection;
@@ -64,6 +65,7 @@ namespace Silverhand.Body
 
         Animator _anim;
         NavMeshAgent _agent;
+        BoneGestures _bones;
         VoiceMeter _meter;
         int _talkingLayer = -1;
         float _talkWeight;
@@ -98,6 +100,7 @@ namespace Silverhand.Body
         {
             _anim = GetComponent<Animator>();
             _agent = GetComponent<NavMeshAgent>();
+            _bones = GetComponent<BoneGestures>();
             _agent.updateRotation = false;
             _agent.enabled = false;  // until the room's NavMesh exists
             _talkingLayer = _anim.GetLayerIndex("Talking");
@@ -167,7 +170,7 @@ namespace Silverhand.Body
             switch (message)
             {
                 case Intent { Layer: IntentLayer.Gesture } gesture:
-                    Gesture(gesture.Name);
+                    Gesture(gesture.Name, subtle: gesture.Source == IntentSource.Director);
                     break;
                 case Intent { Layer: IntentLayer.Gaze } gaze:
                     _gaze = gaze;
@@ -190,8 +193,10 @@ namespace Silverhand.Body
             }
         }
 
-        void Gesture(string name)
+        void Gesture(string name, bool subtle)
         {
+            if (_bones != null && _bones.Play(name, subtle))
+                return;
             if (name != null && GestureClips.TryGetValue(name, out var clip))
                 _anim.SetTrigger("G_" + clip);
         }

@@ -38,12 +38,12 @@ If a search term finds nothing close, skip it and say which; nothing is blocked 
 | `sitting_idle.fbx` | Sitting Idle | |
 | `sit_to_stand.fbx` | Sit To Stand | |
 | `lean_wall.fbx` | Leaning (against a wall, idle) | for lean_on |
-| `nod.fbx` | Head Nod Yes | |
-| `shake_head.fbx` | Shaking Head No | |
-| `shrug.fbx` | Shrugging | |
+| `nod.fbx` | Head Nod Yes | not used: nods are BoneGestures (below) |
+| `shake_head.fbx` | Shaking Head No | not used (BoneGestures) |
+| `shrug.fbx` | Shrugging | not used (BoneGestures) |
 | `wave.fbx` | Waving | a small, casual wave |
 | `point.fbx` | Pointing | |
-| `laugh.fbx` | Laughing | |
+| `laugh.fbx` | Laughing | not used (BoneGestures) |
 | `talking_1.fbx` | Talking | beat gestures while she speaks |
 | `talking_2.fbx` | Sitting Talking | her upper body when she talks seated |
 
@@ -78,3 +78,13 @@ gesture clips play on top.
 checked without the headset.
 
 Sitting still uses Mixamo (`sitting_idle`, `talking_2`); BEAT has no seated recordings.
+
+## Gestures
+
+Mixamo's nod, head-shake, shrug and laugh clips took over her whole upper body with one canned take, and the user
+picked gestures as one of the most unnatural parts of her (2026-10-17). Now:
+- **BoneGestures** (`Scripts/Body/BoneGestures.cs`): nod, shake_head, shrug, laugh, chuckle and sigh are a few
+  degrees added to her neck, head, chest and shoulders after the Animator and gaze have run. Their size and pace
+  vary every time, so the conversation mocap underneath keeps going. The director's listening nods are about half
+  the size of the nods she chooses.
+- **Wave and point** stay Mixamo clips, on a right-arm mask: the rest of her keeps the mocap and her gaze.

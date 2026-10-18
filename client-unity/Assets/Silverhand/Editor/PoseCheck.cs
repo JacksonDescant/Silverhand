@@ -199,6 +199,81 @@ namespace Silverhand.Editor
             Debug.Log($"[Silverhand] face check at {ppd} px/degree (rendered {string.Join(", ", sizes)}): rows {string.Join(" | ", rows.Select(x => x.name))} -> {path}");
         }
 
+        /// <summary>
+        /// Her bone-level gestures (BoneGestures) at their peaks, front and side, over her calm standing pose
+        /// (`make quest-gestures`): neutral, nod, head shake both ways, shrug, laugh, and a sigh breathing in and
+        /// letting go. Writes client-unity/Imports/Checks/gestures.png.
+        /// </summary>
+        [MenuItem("Silverhand/Render Gesture Check")]
+        public static void Gestures()
+        {
+            ShaderUtil.allowAsyncCompilation = false;
+            EditorSceneManager.OpenScene(SceneBuilder.ScenePath);
+            var her = UnityEngine.Object.FindFirstObjectByType<HumanoidBody>()?.gameObject
+                      ?? throw new InvalidOperationException("no humanoid her in the scene: make quest-scene first");
+            her.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            her.transform.localScale = Vector3.one;
+            var animator = her.GetComponent<Animator>();
+            var gestures = her.GetComponent<BoneGestures>() ?? her.AddComponent<BoneGestures>();
+            var stand = AssetDatabase.LoadAllAssetsAtPath($"{BodyAnimation.MocapDir}/calm_00.fbx").OfType<AnimationClip>()
+                .First(c => !c.name.StartsWith("__preview__"));
+            var rows = new (string label, string gesture, float t)[]
+            {
+                ("neutral", null, 0f), ("nod", "nod", 0.5f), ("shake, one way", "shake_head", 0.125f),
+                ("shake, the other", "shake_head", 0.375f), ("shrug", "shrug", 0.45f), ("laugh", "laugh", 0.37f),
+                ("sigh, in", "sigh", 0.38f), ("sigh, out", "sigh", 0.65f),
+            };
+            stand.SampleAnimation(her, 0f);
+            var head = animator.GetBoneTransform(HumanBodyBones.Head).position;
+            var centre = head + Vector3.down * 0.12f;
+            // Bones moved by hand aren't re-skinned in an edit-mode render, so each pose is baked into a plain mesh.
+            var skin = her.GetComponentsInChildren<SkinnedMeshRenderer>().First(m => m.sharedMesh.blendShapeCount > 0);
+            var baked = new Mesh();
+            var still = new GameObject("Her (baked)");
+            still.transform.SetPositionAndRotation(skin.transform.position, skin.transform.rotation);
+            still.AddComponent<MeshFilter>().sharedMesh = baked;
+            still.AddComponent<MeshRenderer>().sharedMaterials = skin.sharedMaterials;
+            skin.enabled = false;
+            var camera = new GameObject("Gesture Camera").AddComponent<Camera>();
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(0.42f, 0.4f, 0.38f);
+            camera.fieldOfView = 2f * Mathf.Atan(0.75f / 2f / 1.8f) * Mathf.Rad2Deg;  // a 75 cm tall window at 1.8 m
+            var target = new RenderTexture(TileWidth, TileHeight, 24) { antiAliasing = 4 };
+            camera.targetTexture = target;
+            var views = new[] { Vector3.forward, Vector3.right };
+            var sheet = new Texture2D(TileWidth * views.Length * 2, TileHeight * ((rows.Length + 1) / 2), TextureFormat.RGB24, false);
+            var shot = new Texture2D(TileWidth, TileHeight, TextureFormat.RGB24, false);
+            for (var r = 0; r < rows.Length; r++)
+            {
+                stand.SampleAnimation(her, 0f);
+                var headBone = animator.GetBoneTransform(HumanBodyBones.Head);
+                var shoulder = animator.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                var before = (headBone.rotation, shoulder.position);
+                if (rows[r].gesture != null)
+                    gestures.PoseAt(rows[r].gesture, rows[r].t);
+                Debug.Log($"[Silverhand] gesture check {rows[r].label}: head turned {Quaternion.Angle(before.Item1, headBone.rotation):F1} deg, " +
+                          $"shoulder rose {(shoulder.position.y - before.Item2.y) * 100f:F1} cm");
+                skin.BakeMesh(baked, true);
+                baked.RecalculateBounds();
+                for (var v = 0; v < views.Length; v++)
+                {
+                    camera.transform.position = centre + views[v] * 1.8f;
+                    camera.transform.LookAt(centre);
+                    camera.Render();
+                    camera.Render();
+                    RenderTexture.active = target;
+                    shot.ReadPixels(new Rect(0, 0, TileWidth, TileHeight), 0, 0);
+                    RenderTexture.active = null;
+                    var column = (r % 2) * views.Length + v;
+                    sheet.SetPixels(column * TileWidth, (sheet.height / TileHeight - 1 - r / 2) * TileHeight, TileWidth, TileHeight, shot.GetPixels());
+                }
+            }
+            var path = Path.Combine(Path.GetFullPath(Path.Combine("Imports", "Checks")), "gestures.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllBytes(path, sheet.EncodeToPNG());
+            Debug.Log($"[Silverhand] gesture check: {string.Join(" | ", rows.Select(x => x.label))} (two per row, front and side) -> {path}");
+        }
+
         static Texture2D Resize(Texture2D source, int width, int height, bool blocky)
         {
             var pixels = new Color[width * height];

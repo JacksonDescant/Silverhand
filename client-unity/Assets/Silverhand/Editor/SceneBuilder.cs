@@ -149,6 +149,7 @@ namespace Silverhand.Editor
             Set(pose, "head", centerEye.transform);
             if (humanoid)
             {
+                her.AddComponent<BoneGestures>();  // before HumanoidBody, which finds it in Awake
                 var body = her.AddComponent<HumanoidBody>();
                 var walkSpeed = BodyAnimation.WalkClipSpeed() * scale;
                 if (walkSpeed > 0.3f)

@@ -32,6 +32,7 @@ namespace Silverhand.Editor
         public const string ControllerPath = "Assets/Silverhand/Animations/Body.controller";
         const string MaskPath = "Assets/Silverhand/Animations/UpperBody.mask";
         const string ArmsMaskPath = "Assets/Silverhand/Animations/Arms.mask";
+        const string RightArmMaskPath = "Assets/Silverhand/Animations/RightArm.mask";
 
         static readonly HashSet<string> Looping = new()
         {
@@ -254,7 +255,8 @@ namespace Silverhand.Editor
             StanceLayers(controller, clips, mocap);
             var mask = UpperBodyMask();
             TalkingLayer(controller, clips, mask);
-            GestureLayer(controller, clips, mask);
+            // Wave and point are right-arm clips: her torso, head and other arm keep the mocap and her gaze.
+            GestureLayer(controller, clips, Mask(RightArmMaskPath, part => part is AvatarMaskBodyPart.RightArm or AvatarMaskBodyPart.RightFingers));
             AssetDatabase.SaveAssets();
             Debug.Log($"[Silverhand] built {ControllerPath} from {clips.Count} clips: {string.Join(", ", clips.Keys.OrderBy(k => k))}; " +
                       $"{mocap.Count} mocap clips ({mocap.Keys.Count(k => k.StartsWith("talk_"))} talking, " +
@@ -423,10 +425,10 @@ namespace Silverhand.Editor
                 var state = sm.AddState(clip);
                 state.motion = motion;
                 var go = sm.AddAnyStateTransition(state);
-                go.duration = 0.2f;
+                go.duration = 0.3f;
                 go.canTransitionToSelf = false;
                 go.AddCondition(AnimatorConditionMode.If, 0, GestureTrigger(clip));
-                var back = Transition(state, empty, 0.35f);
+                var back = Transition(state, empty, 0.45f);
                 back.hasExitTime = true;
                 back.exitTime = 0.85f;
             }
