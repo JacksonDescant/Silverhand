@@ -1,0 +1,63 @@
+# Design lessons
+
+The course proposal's outcome is a working prototype plus documented design lessons: what it takes for an
+always-present, embodied, fully local agent to feel like someone present, and where the illusion breaks. Each entry
+records what broke the illusion (the user's own words where there are any), what changed, and what it suggests.
+Entries are dated; "untested" means the change hasn't been judged in the headset yet. Decisions and numbers are
+detailed in `docs/decisions.md`, `docs/avatar-fidelity.md` and `docs/animations.md`.
+
+## Conversation
+
+**Waiting breaks it before anything else does (2026-10-17).** The first headset session's replies took 3.4 s
+(median, voice to voice), and the user's first complaint was the slow answers, ahead of how she looked. Three
+changes took headset replies to 1.1–1.8 s: a fast transcriber (Parakeet), a shorter end-of-turn wait, and streaming
+her voice instead of voicing each sentence whole (decisions rows 25–27).
+*Lesson:* timing is the base layer of presence. A good body doesn't survive 3 s silences.
+
+**A robotic voice comes from processing, not just from the model (2026-10-17).** "The voice still just sounds
+robotic." The main cause was the 1.2× time-stretch (WSOLA) used to speed her up, which roughened her voiced sounds.
+Doing the speed-up inside the speech codec removed that. Sentences joined without a gap, and "…" read aloud as
+".. .", were fixed too (decisions row 29).
+*Lesson:* audit each stage of a voice pipeline separately. "Faster" and "natural" pull against each other in
+the post-processing.
+
+## Staying present
+
+**An always-present agent has to survive the device's own life cycle (2026-10-17).** Twice the user "couldn't
+manage to talk to her". Once, the voice link crashed because the headset paused the app mid-connect while waking;
+the other time, the waking headset kept the microphone muted past LiveKit's start-up window, and she received only
+silence. Neither failure showed anywhere the user could see: she just stopped listening.
+*Lesson:* "always present" is a reliability requirement as much as a behaviour. Silent failures read as her
+ignoring you, so the client must detect and recover from them itself (`docs/transport-spike.md`).
+
+## Embodiment
+
+**Constant eye contact is off-putting (2026-10-17).** "Her looking at the user constantly is off-putting." Gaze
+now follows conversational norms: she looks away while thinking and in between, back when she hands over the
+turn, and around the room in lulls.
+*Lesson:* social gaze needs aversion. A locked-on stare reads as surveillance, not attention.
+
+**Acted animation kills immersion; real conversation motion doesn't (2026-10-17).** "The animations really kill
+the immersion." Mixamo's acted idle and talking clips were replaced, for standing, by motion capture of a real
+conversation (BEAT), and the user found standing "fine". The canned gesture clips (nod, shrug) were flagged next
+and became small motions layered on her bones (untested).
+*Lesson:* naturalness comes from real behaviour, not from more animation. Acted motion is legible but reads as
+performance.
+
+**A bad interaction with the room is worse than none (2026-10-17).** Sitting on the real couch, fitted from
+generic clips, looked "really bad". The proposal's gate applies: keep furniture interaction only if it works in 4
+of 5 trials.
+
+**Size matters in a shared room (2026-10-17).** At 1.78 m she was "too tall". She's now 1.65 m.
+
+## Visual fidelity
+
+**More detail doesn't buy presence on its own (2026-10-17).** On the Quest, her MetaHuman lost detail
+("it really just looks bad now"). Fuller hair, a higher-detail face and better textures made her look "much
+better", but she still felt "just not right", with an "emotionless face".
+*Lesson:* past a basic threshold, a moving face matters more than polygons. Her face now plays a real speaker's
+recorded expressions, synced with her body (untested).
+
+**Small artefacts carry weight (2026-10-17).** Pink scalp showing through sparse hair cards was enough to make her
+look fake. Denser cards and darkening the scalp under the hair fixed it.
+*Lesson:* on a headset, the eye goes to the boundaries: hairline, eyes, mouth.

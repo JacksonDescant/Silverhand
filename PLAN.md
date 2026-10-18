@@ -9,6 +9,41 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
 
 ---
 
+## Course alignment (HCI project proposal, October 2026)
+
+Silverhand is also the user's HCI course project. The proposal asks: **can a fully local, always-present embodied
+agent hold conversations that feel natural, and what design challenges arise in building one?** Its outcome is a
+working prototype plus documented design lessons (`docs/design-lessons.md`). The proposal sets the direction; not
+every item in it has to be built (the user, 2026-10-18). When choosing what to do next, prefer work that moves one
+of its measures or teaches a design lesson.
+
+**What the course reports**, and where each number comes from:
+- Median voice-to-voice latency: per-turn `stages_ms` in `data/sessions/*.jsonl`. The proposal's targets are under
+  1.5 s, then under 1.2 s (the same as this plan's).
+- Share of interruptions she yields to correctly: the `interrupted` turns in the session logs, hand-labelled.
+- Crash-free session length: needs start and end records per session (not logged yet).
+- Memory use and headset frame rate: `docs/memory-budget.md`, `make quest-perf`.
+- Informal feedback from 3-5 people (15-minute sessions with a short interview), and at least 10 logged sessions.
+
+**How the proposal's milestones map onto this plan:**
+- *A talking agent in the room*: M2's voice loop with barge-in, plus M5's body (in passthrough, facing the user,
+  lip-synced). The proposal's baseline has the user place her with the controller; here the director places her.
+- *Always present*: M5's director (idling, glances) and M7's proactivity (unprompted comments), with M3's filler
+  sounds covering gaps.
+- *Furniture* (walking to and sitting on real furniture) is a stretch goal with a gate: keep it only if it works in
+  4 of 5 trials, since a glitchy body hurts human-likeness more than a still one.
+
+**Beyond the course's scope, but still the project's goals:** long-term memory (M4), camera vision (M6),
+full-duplex (M8), the AR glasses port (M10), and her realistic look (`docs/avatar-fidelity.md`). The proposal
+leaves photorealistic avatars out, so its claims don't rest on her looks. What realism work teaches about presence
+still goes into the design lessons.
+
+**Before the feedback sessions:** confirm the human-subjects requirements with course staff. Participants' speech
+lands in `data/sessions/`: get consent, keep it local, and delete it once the write-up is done. Memory (M4) must not
+carry one participant's conversation into another's.
+
+---
+
 ## M0 — Repo scaffold and environment
 
 **Tasks**

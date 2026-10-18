@@ -8,6 +8,8 @@ A virtual AI person in the spirit of Johnny Silverhand (Cyberpunk 2077) or Joi (
 
 **The success metric is human-likeness, not usefulness.** When trading off, prefer: natural conversational timing > personality consistency > memory > embodiment behavior > visual fidelity.
 
+It is also the user's **HCI course project**. The proposal asks whether a fully local, always-present embodied agent can converse naturally, and what design challenges arise. It measures voice-to-voice latency, interruption handling and crash-free sessions, and gathers feedback from a few people. The project's goals must stay aligned with the proposal, though not every proposal item has to be built: see PLAN.md "Course alignment". Record what each change teaches about presence in `docs/design-lessons.md`.
+
 ## Hard constraints
 
 - **All AI runs locally** on the user's M5 MacBook Pro (64 GB unified memory). No cloud inference.
