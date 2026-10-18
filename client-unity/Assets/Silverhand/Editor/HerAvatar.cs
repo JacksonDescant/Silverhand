@@ -74,7 +74,13 @@ namespace Silverhand.Editor
             importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
             importer.importAnimation = false;
             importer.importBlendShapes = true;
-            importer.importBlendShapeNormals = ModelImporterNormals.Calculate;
+            // Blender's normals, for her face and its shapes. Unity's own calculation welds points that share a
+            // position, and her eyelids, nostrils and lips fold back onto themselves there: averaged with the
+            // fold, those normals came out wrong, and every shape carried the error as blue blotches round her
+            // eyes, nose and lips (LOD0 face, 2026-10-17).
+            importer.importNormals = ModelImporterNormals.Import;
+            importer.importBlendShapeNormals = ModelImporterNormals.Import;
+            importer.importTangents = ModelImporterTangents.CalculateMikk;
             importer.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
             foreach (var (name, material) in materials)
                 importer.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), name), material);
@@ -112,10 +118,13 @@ namespace Silverhand.Editor
                 importer.mipMapsPreserveCoverage = cutoff > 0f;
                 importer.alphaTestReferenceValue = cutoff > 0f ? cutoff : 0.5f;
                 importer.maxTextureSize = 2048;
+                // Her face and body maps at ASTC 4x4 (8 bits a texel, near the source): the headset had memory and GPU
+                // to spare, and her skin is what you look at. The rest at 6x6.
+                var skin = name.StartsWith("Her_Face_") || name.StartsWith("Her_Body_");
                 importer.SetPlatformTextureSettings(new TextureImporterPlatformSettings
                 {
                     name = "Android", overridden = true, maxTextureSize = 2048,
-                    format = TextureImporterFormat.ASTC_6x6, compressionQuality = 50,
+                    format = skin ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6, compressionQuality = 50,
                 });
                 importer.SaveAndReimport();
             }

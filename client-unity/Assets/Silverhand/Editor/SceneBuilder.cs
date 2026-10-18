@@ -26,7 +26,9 @@ namespace Silverhand.Editor
     public static class SceneBuilder
     {
         public const string ScenePath = "Assets/Silverhand/Scenes/Main.unity";
-        const float HerHeight = 1.68f;
+        // Her height to the top of her head (not her bun): an average young woman. Her MetaHuman preset stood
+        // ~1.78 m, which read as too tall in the room (2026-10-17).
+        const float HerHeight = 1.65f;
         const string MaterialDir = "Assets/Silverhand/Materials";
         const string CameraRig = "Packages/com.meta.xr.sdk.core/Prefabs/OVRCameraRig.prefab";
         const string MrukPrefab = "Packages/com.meta.xr.mrutilitykit/Core/Tools/MRUK.prefab";
@@ -88,10 +90,10 @@ namespace Silverhand.Editor
                 her.name = "Her";
                 var modelHeight = her.GetComponentsInChildren<SkinnedMeshRenderer>()
                     .Select(r => r.bounds).Aggregate((a, b) => { a.Encapsulate(b); return a; }).size.y;
-                if (metaHuman)
-                    height = modelHeight;  // her own proportions (includes her hair)
-                else  // the stand-in (~1.8 m) is scaled to her height
-                    scale = modelHeight > 0.5f ? HerHeight / modelHeight : 1f;
+                // The MetaHuman is measured to the top of her skin (her hair adds a bun); the stand-in as a whole.
+                var standing = metaHuman ? HeadTop(her) : modelHeight;
+                scale = standing > 0.5f ? HerHeight / standing : 1f;
+                height = modelHeight * scale;
                 her.transform.localScale = Vector3.one * scale;
                 var animator = her.GetComponent<Animator>();
                 animator.runtimeAnimatorController = controller;
@@ -179,7 +181,8 @@ namespace Silverhand.Editor
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
             FixAll();
             AssetDatabase.SaveAssets();
-            Debug.Log($"[Silverhand] scene built: {ScenePath} with {(metaHuman ? "her MetaHuman body" : humanoid ? "the Y Bot stand-in" : "the placeholder orb")} ({height:F2} m) " +
+            Debug.Log($"[Silverhand] scene built: {ScenePath} with {(metaHuman ? "her MetaHuman body" : humanoid ? "the Y Bot stand-in" : "the placeholder orb")} " +
+                      $"({HerHeight:F2} m to the top of her head, {height:F2} m overall, scale {scale:F3}) " +
                       $"(server {server ?? "from the component default"})");
         }
 
@@ -199,6 +202,19 @@ namespace Silverhand.Editor
         }
 
         /// <summary>Meta's Project Setup Tool "Fix All", run synchronously (its public API only queues it).</summary>
+        /// <summary>The height of her skin's highest point (the top of her head), from the model's own mesh at rest.</summary>
+        static float HeadTop(GameObject her)
+        {
+            var renderer = her.GetComponentsInChildren<SkinnedMeshRenderer>().First(r => r.sharedMesh.blendShapeCount > 0);
+            var skin = Array.FindIndex(renderer.sharedMaterials, m => m != null && m.name == "Skin_Face");
+            var mesh = renderer.sharedMesh;
+            if (skin < 0)
+                return mesh.bounds.size.y;
+            var vertices = mesh.vertices;
+            var top = mesh.GetTriangles(skin).Max(i => renderer.transform.TransformPoint(vertices[i]).y);
+            return top - her.transform.position.y;
+        }
+
         static void FixAll()
         {
             var fixTasks = typeof(OVRProjectSetup).GetMethod("FixTasks", BindingFlags.NonPublic | BindingFlags.Static);

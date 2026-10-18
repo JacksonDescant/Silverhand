@@ -68,6 +68,22 @@ and the user agreed in the headset ("it looks much better"). Cost: a short run (
 36–38% with her in view, against 35% before. The app GPU-time metric read lower than the baseline, which can't be
 right; it seems to depend on the GPU's clock level, so compare load and fps across runs, not GPU time.
 
+## Step 2: detail and height (2026-10-17)
+
+- **Face at FBX LOD0** (rig LOD1): 34.5k triangles instead of 6.9k. Her expressions are baked at rig LOD1 to match
+  (`bake_face.py`). Face sections are now matched to rig meshes both ways: one way only, the rig's cartilage mesh
+  passed for her skin.
+- **Body and clothes stay at LOD1**, mostly under her clothes, or the clothes themselves. **Hair and brows stay at
+  LOD1**: the export's LOD0 cards carry only a lightmap UV channel, not the atlas mapping.
+- **Face and body textures at ASTC 4×4** instead of 6×6.
+- **Normals from Blender** for her face and its shapes. Unity's calculated normals welded her eyelids, nostrils and
+  lips to the surfaces they fold back onto, giving blue blotches whenever an expression moved.
+- **Height:** 1.65 m to the top of her head (1.75 m with her bun), scaled uniformly from the preset's 1.78 m
+  (`SceneBuilder.HerHeight`). The user found her too tall.
+
+She's now 70,893 triangles. [After](images/fidelity-detail-faces.jpg): her nose, lips and eyelids are clearly
+better defined up close, and the expressions are clean.
+
 ## Plan
 
 In order of what the baseline shows. Each step gets a new `make quest-faces` and `make quest-perf` run, added
@@ -78,6 +94,6 @@ here:
    a soft contact shadow on the floor.
 4. **Skin:** a mobile skin shader with pre-integrated subsurface scattering, a second specular lobe, and cavity
    and AO from the MetaHuman maps; lips with their own gloss.
-5. **Detail:** her face at a higher rig LOD (shapes baked at that LOD), ASTC 4×4 for the face, and a textured
-   shirt.
+5. **Detail:** ~~face LOD and ASTC 4×4~~ done (step 2); still to do: a textured shirt, and body/clothes LOD0 if
+   the headset allows.
 6. **Mouth:** viseme lip-sync (uLipSync) on her voice.

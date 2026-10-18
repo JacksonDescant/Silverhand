@@ -105,6 +105,7 @@ namespace Silverhand.Editor
             var her = UnityEngine.Object.FindFirstObjectByType<HumanoidBody>()?.gameObject
                       ?? throw new InvalidOperationException("no humanoid her in the scene: make quest-scene first");
             her.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            her.transform.localScale = Vector3.one;  // BakeMesh ignores her root's scale; the window is framed on her face anyway
             var animator = her.GetComponent<Animator>();
             var stand = AssetDatabase.LoadAllAssetsAtPath($"{BodyAnimation.MocapDir}/calm_00.fbx").OfType<AnimationClip>()
                 .FirstOrDefault(c => !c.name.StartsWith("__preview__"));

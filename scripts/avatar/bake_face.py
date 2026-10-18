@@ -29,7 +29,7 @@ import riglogic  # noqa: E402
 
 HEAD_DNA = REPO_ROOT / "client-unity" / "Imports" / "MetaHuman" / "DCC" / "head.dna"
 OUT = REPO_ROOT / "client-unity" / "Imports" / "MetaHuman" / "Baked" / "face_shapes.npz"
-LOD = 3  # = the FBX's Face_LOD1: 2,548 head vertices, the Quest target
+LOD = 1  # = the FBX's Face_LOD0, its most detailed face (rig LOD3 = Face_LOD1 looked coarse in the headset)
 MINUS = {"mouthClose": "jawOpen"}  # shapes stored relative to another shape
 
 C = "CTRL_expressions."

@@ -7,7 +7,8 @@ Inputs, in client-unity/Imports/MetaHuman/: Meshes/SilverhandAvatar.fbx (face, b
 Grooms/ (hair and eyebrow cards) and Baked/face_shapes.npz (her expressions, from the DNA rig).
 
 What it does:
-1. keeps the Quest LOD of each part: FBX LOD1 (= rig LOD3 for the face);
+1. keeps the Quest LOD of each part: the face at FBX LOD0 (= rig LOD1, the most detailed in the export), body and
+   clothes at LOD1 (mostly under her clothes, or the clothes themselves);
 2. writes the baked expressions onto the face as shape keys. The face's sections are matched to the rig's meshes
    by geometry (the FBX's material labels are shifted by one slot), and DNA space maps to Blender as
    blender = R @ dna * 0.01 + origin;
@@ -36,8 +37,10 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "client-unity" / "Imports" / "MetaHuman"
 OUT_DIR = ROOT / "client-unity" / "Assets" / "Silverhand" / "Avatar" / "Her"
 CHECK_DIR = SRC / "Baked"
-LOD = "LOD1"
+FACE_LOD = "LOD0"  # the headset had GPU to spare at LOD1 (docs/avatar-fidelity.md)
+BODY_LOD = "LOD1"  # body and clothes
 UV_NAME = "DiffuseUV"  # the face's and body's texture coordinates; everything joined into her uses this channel
+# LOD1 cards: the export's LOD0 cards carry only a lightmap UV channel, not the atlas mapping
 HAIR = ["Hair_S_Updo_CardsMesh_Group0_LOD1", "Hair_S_Updo_CardsMesh_Group1_LOD1"]
 BROWS = ["Eyebrows_M_SlightArch_CardsMesh_Group0_LOD1"]
 STRAND = "Strand"  # the cards' colour attribute (see 4. above)
@@ -126,7 +129,7 @@ def align_skeleton(mesh, armature, offset):
 
 def keep_quest_lods():
     for o in list(bpy.data.objects):
-        if o.type == "MESH" and "_LOD" in o.name and not o.name.endswith(LOD):
+        if o.type == "MESH" and "_LOD" in o.name and not o.name.endswith(FACE_LOD if o.name.startswith("Face_") else BODY_LOD):
             remove(o)
     for o in list(bpy.data.objects):
         if o.type == "EMPTY" or (o.type == "MESH" and o.name.startswith("UCX_")):
@@ -149,7 +152,7 @@ def face_origin(face, neutral):
         sections[p.material_index].update(p.vertices)
     skin = max(sections.values(), key=len)
     co = np.array([face.matrix_world @ face.data.vertices[v].co for v in sorted(skin)])
-    head = (neutral["head_lod3_mesh"] @ R.T) * 0.01
+    head = (next(v for k, v in neutral.items() if k.startswith("head_lod")) @ R.T) * 0.01
     tree = kd(co)
     origin = co.mean(0) - head.mean(0)
     for _ in range(3):
@@ -170,12 +173,19 @@ def add_face_shapes(face, shapes, origin):
     keys = {name: face.shape_key_add(name=name, from_mix=False) for name in shape_names}
     rot = Matrix(R.tolist()).to_4x4()
     local_scale = inv.to_3x3()
-    # Which section is which rig mesh: every rig vertex should land on a vertex of its section (measured from the rig
-    # side, so a small section lying on the skin can't pass for the skin). Best matches are taken first, one each.
+    # Which section is which rig mesh: every rig vertex should land on a vertex of its section, and every section
+    # vertex on a vertex of its rig mesh. Both ways: one way only, a small mesh lying on the skin (the cartilage at
+    # rig LOD1) passed for the skin. Best matches are taken first, one each.
     section_trees = {k: kd(world[sorted(v)]) for k, v in sections.items()}
     points = {name: (shapes[f"{name}/neutral"] @ R.T) * 0.01 + origin for name in mesh_names}
-    scores = sorted((np.median([section_trees[k].find(Vector(p))[2] for p in pts[::3]]), name, k)
-                    for name, pts in points.items() for k in sections)
+    rig_trees = {name: kd(pts) for name, pts in points.items()}
+
+    def score(name, k):
+        to_section = np.median([section_trees[k].find(Vector(p))[2] for p in points[name][::3]])
+        to_rig = np.median([rig_trees[name].find(Vector(world[v]))[2] for v in sorted(sections[k])[::3]])
+        return to_section + to_rig
+
+    scores = sorted((score(name, k), name, k) for name in mesh_names for k in sections)
     taken_parts, taken_sections = {}, set()
     for score, name, k in scores:
         if name not in taken_parts and k not in taken_sections:
@@ -489,7 +499,7 @@ def main():
     offset = actor_offset()
     keep_quest_lods()
     flatten([o for o in bpy.data.objects if o.type in ("MESH", "ARMATURE")])
-    body, clothes, face = obj(f"Body_{LOD}"), obj(f"SkeletalMesh_{LOD}"), obj(f"Face_{LOD}")
+    body, clothes, face = obj(f"Body_{BODY_LOD}"), obj(f"SkeletalMesh_{BODY_LOD}"), obj(f"Face_{FACE_LOD}")
     skeleton, clothes_skeleton, face_skeleton = obj("root"), obj("Root"), obj("root.001")
     for mesh, armature in ((body, skeleton), (clothes, clothes_skeleton), (face, face_skeleton)):
         align_skeleton(mesh, armature, offset)
