@@ -1,0 +1,69 @@
+# Her fidelity on the Quest
+
+In the headset she looked far worse than her MetaHuman in Unreal. On 2026-10-17 the user chose to win back realism
+on the headset itself, rather than give her a hologram look or render her on the Mac. Rendering on the Mac would
+share its GPU with Gemma and her voice, and reply timing comes first. This doc records where she starts and what
+each change buys, measured the same way every time.
+
+## How it's measured
+
+- **`make quest-faces`** renders her face in the built scene, with its own lighting, at the Quest's pixel density
+  (`SILVERHAND_PPD`, 20 px/degree for now): 2 m, 1 m, 1 m from three-quarters, and 0.5 m. Rows are neutral (lit
+  from behind the viewer, then from behind her), warm, talking and blinking. Every tile shows the same 30 × 36 cm
+  window, so a coarse tile is coarse in the headset too. Output: `client-unity/Imports/Checks/faces.png`.
+- **`make quest-perf SECS=100 LABEL=…`** starts, then waits for the headset to be put on. Look at her and talk,
+  then look away for the last quarter. It reads `PerfMeter`'s line from the app every 2 s: frame rate, the app's
+  GPU time per frame (Meta's perf metrics), and GPU load. It splits them by whether her chest was in your view,
+  and appends each run to `data/metrics/quest-perf.jsonl`. The budget at 72 Hz is 13.9 ms a frame. The CPU-time
+  metric isn't available on this runtime.
+- **`make quest-poses`** renders her body in chosen frames of chosen clips (`docs/animations.md`).
+
+## Baseline (2026-10-17)
+
+**What she is:**
+- 31,683 triangles, 57 bones and 34 face shapes, in 10 parts on one skinned mesh.
+- The face is at the rig's LOD3; textures are 2K ASTC 6×6.
+- Unity's standard URP Lit material on everything; hair, brows and lashes are alpha-clipped cards.
+- One directional light, plus the default skybox's ambient.
+- 4× MSAA at render scale 1.0, 72 Hz.
+
+**Frame cost** (one run in her room: 58 s with her in view at ~0.8 m, 36 s looking away):
+
+| | fps | app GPU per frame | GPU load |
+|---|---|---|---|
+| Her in view, 0.8 m | 72.0 | 2.7 ms (p90 3.0) | 35% |
+| Her in view, 3.7 m | 72.0 | 2.4 ms | 35% |
+| Her out of view | 72.0 | 0.85 ms | 24% |
+
+She costs about 1.8 ms a frame up close. That leaves roughly 11 ms of GPU headroom, so better shading can spend
+several times what she costs now. The few dropped frames all came while the headset was waking up.
+
+**How she looks** ([the sheet](images/fidelity-baseline-faces.jpg)), worst first:
+1. **Hair:** flat near-black cards with jagged cut-out edges. Her scalp shows through in pink lines along the
+   parting and between the strands, and the bun reads as a shiny lump.
+2. **Eyes:** glassy and staring. The eye-occlusion shell and the tear line were dropped from the build, so
+   nothing shades her eyelids or wets the rim.
+3. **Lighting:** the key light is fixed in the room, and the ambient comes from Unity's default (blue) sky. Lit
+   from behind her (whenever she faces the light), her face goes muddy brown, her lips purple and her shirt blue.
+   Nothing ties her to the room's real light, and she casts no shadow.
+4. **Skin:** the textures hold up at 1 m, but there's no light through the skin, so it reads as matte paint. The
+   lips look plastic.
+5. **Clothes:** a flat white shirt with no texture or folds.
+6. **Mouth:** it opens with her loudness only, and doesn't shape her words.
+
+The expressions themselves (smile, jaw, blink) bake cleanly.
+
+## Plan
+
+In order of what the baseline shows. Each step gets a new `make quest-faces` and `make quest-perf` run, added
+here:
+1. **Hair:** a hair shader with strand highlights, alpha-to-coverage under the 4× MSAA instead of hard clipping,
+   and the groom's root-to-tip colour; the scalp under the cards darkened.
+2. **Eyes:** the occlusion shell and tear line back, as cheap blended layers; a wetter eye highlight.
+3. **Lighting:** ambient and key light taken from the room (the passthrough camera's brightness and colour), and
+   a soft contact shadow on the floor.
+4. **Skin:** a mobile skin shader with pre-integrated subsurface scattering, a second specular lobe, and cavity
+   and AO from the MetaHuman maps; lips with their own gloss.
+5. **Detail:** her face at a higher rig LOD (shapes baked at that LOD), ASTC 4×4 for the face, and a textured
+   shirt.
+6. **Mouth:** viseme lip-sync (uLipSync) on her voice.

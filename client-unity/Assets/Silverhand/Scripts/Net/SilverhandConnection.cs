@@ -22,6 +22,10 @@ namespace Silverhand.Net
     /// her voice from <see cref="voice"/> (on her head, spatialized), and carries the data channel
     /// (protocol/README.md). If the Mac goes away it keeps retrying.
     ///
+    /// It only connects while the app has focus: if the app is paused mid-connect (taking the headset off, or the
+    /// system's own screens while it wakes), LiveKit's native layer times out and is broken for good ("FFI panic").
+    /// If that happens anyway, the app restarts itself.
+    ///
     /// The Mac's address is <see cref="serverHost"/>, or silverhand.json in the app's files folder, so it can
     /// change without a rebuild: {"server": "192.168.1.69"}
     ///   adb push silverhand.json /sdcard/Android/data/com.silverhand.companion/files/
@@ -34,6 +38,8 @@ namespace Silverhand.Net
         [SerializeField] AudioSource voice;
         [SerializeField] bool echoCancellation = true;
         [SerializeField] float retrySeconds = 3f;
+        [Tooltip("Seconds the app must have had focus before it connects (the headset settling after it wakes).")]
+        [SerializeField] float settleSeconds = 2f;
 
         /// <summary>The room is joined and she (the bot) is in it, so messages will be heard. Fires again if
         /// she rejoins. LiveKit doesn't keep data for participants who join later, so announce state here.</summary>
@@ -52,6 +58,12 @@ namespace Silverhand.Net
         AudioStream _herVoice;
         MicrophoneSource _mic;
         GameObject _micObject;
+        float _focusedSince;
+        bool _restarting;
+
+        void OnEnable() => Application.logMessageReceived += WatchForPanic;
+        void OnDisable() => Application.logMessageReceived -= WatchForPanic;
+        void OnApplicationFocus(bool focused) => _focusedSince = focused ? Time.realtimeSinceStartup : float.MaxValue;
 
         IEnumerator Start()
         {
@@ -59,6 +71,8 @@ namespace Silverhand.Net
             yield return RequestMicrophone();
             while (true)
             {
+                while (!Application.isFocused || Time.realtimeSinceStartup - _focusedSince < settleSeconds)
+                    yield return null;
                 yield return Session();
                 yield return new WaitForSeconds(retrySeconds);
             }
@@ -180,6 +194,39 @@ namespace Silverhand.Net
             }
             _mic.Start();
             Debug.Log($"[Silverhand] microphone on ({Microphone.devices[0]}; audio processing {(_mic.AudioProcessingEnabled ? "on" : "off")})");
+        }
+
+        void WatchForPanic(string message, string stack, LogType type)
+        {
+            if (_restarting || type is not (LogType.Error or LogType.Exception) || !message.Contains("FFI panic"))
+                return;
+            // At most once a minute, so a panic that comes back straight away doesn't loop.
+            var last = PlayerPrefs.GetString("silverhand.restart", "");
+            if (DateTime.TryParse(last, null, System.Globalization.DateTimeStyles.RoundtripKind, out var at) && (DateTime.UtcNow - at).TotalSeconds < 60)
+            {
+                Debug.LogError("[Silverhand] LiveKit's native layer broke again within a minute of restarting; restart the app by hand");
+                return;
+            }
+            _restarting = true;
+            PlayerPrefs.SetString("silverhand.restart", DateTime.UtcNow.ToString("o"));
+            PlayerPrefs.Save();
+            Debug.LogError("[Silverhand] LiveKit's native layer broke (paused mid-connect?); restarting the app");
+            Restart();
+        }
+
+        /// <summary>Relaunches the app's own activity in a fresh task, then ends this process.</summary>
+        static void Restart()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+            using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
+            using var packages = activity.Call<AndroidJavaObject>("getPackageManager");
+            using var intent = packages.Call<AndroidJavaObject>("getLaunchIntentForPackage", activity.Call<string>("getPackageName"));
+            intent.Call<AndroidJavaObject>("addFlags", 0x10000000 | 0x00008000);  // FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK
+            activity.Call("startActivity", intent);
+            using var process = new AndroidJavaClass("android.os.Process");
+            process.CallStatic("killProcess", process.CallStatic<int>("myPid"));
+#endif
         }
 
         void OnTrackSubscribed(IRemoteTrack track, RemoteTrackPublication publication, RemoteParticipant participant)

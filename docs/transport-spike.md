@@ -31,3 +31,11 @@ placeholder orb (`client-unity/Assets/Silverhand/Scripts/`). Session: `data/sess
 - She once wrote a move as a gesture (`<gesture=sit_on:couch_1>`). It's now read as the move.
 - She shrugged 12 times in 16 turns. The same gesture within 20 s is now dropped (`body.repeat_gesture_secs`), and
   the standing rules say a gesture is occasional.
+
+## Paused mid-connect (2026-10-17)
+
+LiveKit's native layer breaks for good if the app is paused while it connects ("FFI panic: … timed out waiting for
+ReadyForRoomEventRequest … native SDK state is unrecoverable"). It happened when the app started connecting as the
+headset woke, then Horizon OS put its own screens up for ~20 s. The room joined, but the microphone never
+published, so she couldn't hear. `SilverhandConnection` now connects only after the app has had focus for 2 s,
+and restarts the app if the panic happens anyway (at most once a minute).

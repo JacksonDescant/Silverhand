@@ -23,7 +23,7 @@ namespace Silverhand.Body
         [Tooltip("Seconds for an expression to relax to a third of its strength.")]
         [SerializeField] float emotionHold = 7f;
 
-        static readonly Dictionary<string, Dictionary<string, float>> Emotions = new()
+        public static readonly Dictionary<string, Dictionary<string, float>> Emotions = new()
         {
             ["neutral"] = new(),
             ["warm"] = new() { ["mouthSmileLeft"] = 0.45f, ["mouthSmileRight"] = 0.45f, ["cheekSquintLeft"] = 0.25f, ["cheekSquintRight"] = 0.25f },

@@ -1,4 +1,4 @@
-.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -58,6 +58,12 @@ quest-animations:  ## import the Mixamo downloads and the BEAT conversation moca
 
 quest-poses:  ## render her in a few frames of some clips (SILVERHAND_POSE_CLIPS=calm_00,talk_00) to client-unity/Imports/Checks/poses.png
 	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Render
+
+quest-faces:  ## render her face as the headset resolves it (SILVERHAND_PPD=20) to client-unity/Imports/Checks/faces.png (docs/avatar-fidelity.md)
+	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Faces
+
+quest-perf:  ## measure her frame cost on the headset for SECS seconds (default 90) while you look at her and talk (docs/avatar-fidelity.md)
+	uv run python -m scripts.quest_perf --secs $(or $(SECS),90) $(if $(LABEL),--label $(LABEL))
 
 quest-her:  ## bake + assemble her MetaHuman (docs/avatar-pipeline.md) and import it into Unity; then make quest-scene
 	uv run python -m scripts.avatar.bake_face

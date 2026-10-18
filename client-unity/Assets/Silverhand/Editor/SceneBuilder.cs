@@ -25,7 +25,7 @@ namespace Silverhand.Editor
     /// </summary>
     public static class SceneBuilder
     {
-        const string ScenePath = "Assets/Silverhand/Scenes/Main.unity";
+        public const string ScenePath = "Assets/Silverhand/Scenes/Main.unity";
         const float HerHeight = 1.68f;
         const string MaterialDir = "Assets/Silverhand/Materials";
         const string CameraRig = "Packages/com.meta.xr.sdk.core/Prefabs/OVRCameraRig.prefab";
@@ -155,6 +155,9 @@ namespace Silverhand.Editor
                 Set(body, "room", room);
                 Set(body, "navigation", navigation);
                 Set(body, "head", centerEye.transform);
+                var perf = her.AddComponent<PerfMeter>();
+                Set(perf, "connection", connection);
+                Set(perf, "head", centerEye.transform);
                 var face = her.GetComponentsInChildren<SkinnedMeshRenderer>().FirstOrDefault(r => r.sharedMesh.blendShapeCount > 0);
                 if (face != null)
                 {
