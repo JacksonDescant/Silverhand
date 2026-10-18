@@ -82,7 +82,10 @@ right; it seems to depend on the GPU's clock level, so compare load and fps acro
   (`SceneBuilder.HerHeight`). The user found her too tall.
 
 She's now 70,893 triangles. [After](images/fidelity-detail-faces.jpg): her nose, lips and eyelids are clearly
-better defined up close, and the expressions are clean.
+better defined up close, and the expressions are clean. Headset (68 s with her in view at 1.1 m, 44 s looking
+away): 72 fps throughout, GPU load 40% (35% at the baseline). Eye buffers are 1680×1760 per eye, about 20 px per
+degree, which matches what `make quest-faces` assumes. There's still plenty of room for the eye, lighting and skin
+steps.
 
 ## Plan
 

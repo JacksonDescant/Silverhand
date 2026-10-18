@@ -38,7 +38,9 @@ namespace Silverhand.Body
         /// buffers only have their size once XR is running.</summary>
         string Setup()
         {
-            var tris = GetComponentsInChildren<SkinnedMeshRenderer>().Sum(r => r.sharedMesh.triangles.Length / 3);
+            // Index counts, not triangles: the mesh isn't readable in a build
+            var tris = GetComponentsInChildren<SkinnedMeshRenderer>()
+                .Sum(r => Enumerable.Range(0, r.sharedMesh.subMeshCount).Sum(i => (long)r.sharedMesh.GetIndexCount(i)) / 3);
             return $"eye texture {XRSettings.eyeTextureWidth}x{XRSettings.eyeTextureHeight}, " +
                    $"render scale {XRSettings.eyeTextureResolutionScale:F2}, refresh {OVRPlugin.systemDisplayFrequency:F0} Hz, " +
                    $"her {tris} triangles in {_her.Sum(r => r.sharedMaterials.Length)} parts";
