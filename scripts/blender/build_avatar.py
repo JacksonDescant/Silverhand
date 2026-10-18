@@ -13,7 +13,10 @@ What it does:
    blender = R @ dna * 0.01 + origin;
 3. folds every joint that isn't part of a standard humanoid (face joints, twist and corrective joints) into its
    nearest kept ancestor, keeping her eyes for gaze: ~1,200 joints become 58, at most 4 per vertex;
-4. puts body, clothes and face on one skeleton, and attaches the hair and eyebrow cards to her head;
+4. puts body, clothes and face on one skeleton, and attaches the hair and eyebrow cards to her head (LOD1 cards:
+   LOD3's were so sparse her scalp showed). Each card vertex gets a "Strand" colour for the hair shader: R = how far
+   along its strand (0 at the root, 1 at the tip), G = a random value per card. Where the hair roots sit, her scalp
+   is masked (Baked/scalp_mask.png) so prepare_textures.py can darken the skin under the hair;
 5. drops the eye shell and tear-line meshes (transparent layers that cost too much on a Quest), names materials
    by part, joins everything into one skinned mesh and exports client-unity/Assets/Silverhand/Avatar/Her/Her.fbx.
 Renders front and side views (neutral, jaw open, smile, blink) into Baked/ for checking.
@@ -27,6 +30,7 @@ import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector, kdtree
+from mathutils.bvhtree import BVHTree
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "client-unity" / "Imports" / "MetaHuman"
@@ -34,8 +38,10 @@ OUT_DIR = ROOT / "client-unity" / "Assets" / "Silverhand" / "Avatar" / "Her"
 CHECK_DIR = SRC / "Baked"
 LOD = "LOD1"
 UV_NAME = "DiffuseUV"  # the face's and body's texture coordinates; everything joined into her uses this channel
-HAIR = ["Hair_S_Updo_CardsMesh_Group0_LOD3", "Hair_S_Updo_CardsMesh_Group1_LOD3"]
-BROWS = ["Eyebrows_M_SlightArch_CardsMesh_Group0_LOD3"]
+HAIR = ["Hair_S_Updo_CardsMesh_Group0_LOD1", "Hair_S_Updo_CardsMesh_Group1_LOD1"]
+BROWS = ["Eyebrows_M_SlightArch_CardsMesh_Group0_LOD1"]
+STRAND = "Strand"  # the cards' colour attribute (see 4. above)
+SCALP_MASK_SIZE = 512
 # DNA (cm; x left, y up, z forward) -> Blender world (m): blender = R @ dna * 0.01 + origin
 R = np.array([[1.0, 0, 0], [0, 0, -1.0], [0, 1.0, 0]])
 
@@ -256,7 +262,7 @@ def rebind(mesh, armature):
 
 # 4. Hair and brows
 
-def attach_cards(paths, armature, origin, material):
+def attach_cards(paths, armature, origin, material, scalp):
     parts = []
     for path in paths:
         for o in import_fbx(path):
@@ -278,9 +284,125 @@ def attach_cards(paths, armature, origin, material):
             o.data.materials.append(material)
             group = o.vertex_groups.new(name="head")
             group.add(list(range(len(o.data.vertices))), 1.0, "REPLACE")
+            strands(o, scalp)
             rebind(o, armature)
             parts.append(o)
     return parts
+
+
+def components(mesh):
+    """A label per vertex, the same for every vertex of one card (its connected piece)."""
+    edges = np.empty(len(mesh.edges) * 2, dtype=np.int64)
+    mesh.edges.foreach_get("vertices", edges)
+    a, b = edges.reshape(-1, 2).T
+    label = np.arange(len(mesh.vertices))
+    while True:
+        low = np.minimum(label[a], label[b])
+        before = label.copy()
+        np.minimum.at(label, a, low)
+        np.minimum.at(label, b, low)
+        label = label[label]  # jump to the label's own label
+        if np.array_equal(label, before):
+            return label
+
+
+def strands(o, scalp):
+    """The "Strand" colour of each card vertex: R = position along the strand, 0 at the root and 1 at the tip;
+    G = a random value per card. A card's strands run along its V coordinate (the atlas draws them upright). The
+    root is the end nearer her scalp; when both ends touch her skin (bangs resting on her forehead, strands down
+    her cheek), it's the higher end."""
+    mesh = o.data
+    n = len(mesh.vertices)
+    co = np.empty(n * 3)
+    mesh.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    loop_vertex = np.empty(len(mesh.loops), dtype=np.int64)
+    mesh.loops.foreach_get("vertex_index", loop_vertex)
+    uv = np.empty(len(mesh.loops) * 2)
+    mesh.uv_layers[UV_NAME].data.foreach_get("uv", uv)
+    v = np.bincount(loop_vertex, uv.reshape(-1, 2)[:, 1], minlength=n) / np.maximum(np.bincount(loop_vertex, minlength=n), 1)
+    distance = np.array([scalp.find_nearest(Vector(p))[3] for p in co])
+    label = components(mesh)
+    t = np.full(n, 0.5)
+    seed = np.zeros(n)
+    rng = np.random.default_rng(len(HAIR) * 7919 + n)
+    rooted = 0
+    cards = np.unique(label)
+    for card in cards:
+        verts = np.flatnonzero(label == card)
+        lo, hi = v[verts].min(), v[verts].max()
+        seed[verts] = rng.random()
+        if hi - lo < 1e-5:
+            continue
+        span = (v[verts] - lo) / (hi - lo)
+        low, high = span < 0.1, span > 0.9
+        low_end, high_end = distance[verts][low].mean(), distance[verts][high].mean()
+        if max(low_end, high_end) < 0.015:
+            root_is_low = co[verts][low, 2].mean() > co[verts][high, 2].mean()
+        else:
+            root_is_low = low_end <= high_end
+        t[verts] = span if root_is_low else 1 - span
+        rooted += min(low_end, high_end) < 0.02
+    colours = np.zeros((n, 4))
+    colours[:, 0], colours[:, 1], colours[:, 3] = t, seed, 1
+    attribute = mesh.color_attributes.new(STRAND, "FLOAT_COLOR", "POINT")
+    attribute.data.foreach_set("color", colours.ravel())
+    log(f"{o.name}: {len(cards)} cards, {rooted / len(cards):.0%} with a root end within 2 cm of her scalp")
+    o["strand_t"] = t.tolist()  # for the scalp mask
+    o["scalp_distance"] = distance.tolist()
+
+
+def scalp_mask(face, hair):
+    """Where her hair grows, in the face texture's UV space: skin within 6 mm of a hair card's root, fading out by
+    16 mm. Only the roots count: bangs and loose strands lie within a centimetre of her forehead and cheeks too.
+    Written to Baked/scalp_mask.png for prepare_textures.py."""
+    points = []
+    for o in hair:
+        co = np.array([o.matrix_world @ vert.co for vert in o.data.vertices])
+        near = (np.array(o["strand_t"]) < 0.1) & (np.array(o["scalp_distance"]) < 0.01)
+        points.extend(co[near])
+    tree = kd(points)
+    mesh = face.data
+    skin = [m.name for m in mesh.materials].index("Skin_Face")
+    weight = np.array([max(0.0, min(1.0, 1 - (tree.find(face.matrix_world @ vert.co)[2] - 0.006) / 0.010))
+                       for vert in mesh.vertices])
+    mesh.calc_loop_triangles()
+    uv = mesh.uv_layers[UV_NAME].data
+    size = SCALP_MASK_SIZE
+    image = np.zeros((size, size))
+    for tri in mesh.loop_triangles:
+        if tri.material_index != skin:
+            continue
+        p = np.array([uv[li].uv for li in tri.loops]) * size
+        w = weight[list(tri.vertices)]
+        if w.max() == 0:
+            continue
+        x0, y0 = np.floor(p.min(0)).astype(int).clip(0, size - 1)
+        x1, y1 = np.ceil(p.max(0)).astype(int).clip(0, size - 1)
+        xs, ys = np.meshgrid(np.arange(x0, x1 + 1) + 0.5, np.arange(y0, y1 + 1) + 0.5)
+        d = (p[1, 1] - p[2, 1]) * (p[0, 0] - p[2, 0]) + (p[2, 0] - p[1, 0]) * (p[0, 1] - p[2, 1])
+        if abs(d) < 1e-9:
+            continue
+        l0 = ((p[1, 1] - p[2, 1]) * (xs - p[2, 0]) + (p[2, 0] - p[1, 0]) * (ys - p[2, 1])) / d
+        l1 = ((p[2, 1] - p[0, 1]) * (xs - p[2, 0]) + (p[0, 0] - p[2, 0]) * (ys - p[2, 1])) / d
+        l2 = 1 - l0 - l1
+        inside = (l0 >= -0.01) & (l1 >= -0.01) & (l2 >= -0.01)
+        value = l0 * w[0] + l1 * w[1] + l2 * w[2]
+        region = image[y0:y1 + 1, x0:x1 + 1]
+        region[inside] = np.maximum(region[inside], value[inside])
+    for _ in range(2):  # soften: a 7-pixel box blur, twice
+        for axis in (0, 1):
+            image = sum(np.roll(image, k, axis=axis) for k in range(-3, 4)) / 7
+    CHECK_DIR.mkdir(parents=True, exist_ok=True)
+    path = CHECK_DIR / "scalp_mask.png"
+    out = bpy.data.images.new("scalp_mask", size, size, alpha=False, float_buffer=False)
+    rgba = np.repeat(image.clip(0, 1)[..., None], 4, axis=2)  # Blender's pixel rows run bottom-up, like UV's v
+    rgba[..., 3] = 1
+    out.pixels.foreach_set(rgba.ravel().astype(np.float32))
+    out.filepath_raw = str(path)
+    out.file_format = "PNG"
+    out.save()
+    log(f"scalp mask: {np.mean(image > 0.5):.1%} of the face texture under her hair -> {path.relative_to(ROOT)}")
 
 
 def material(name):
@@ -354,7 +476,8 @@ def export(armature, mesh):
     bpy.ops.export_scene.fbx(filepath=str(path), use_selection=True, object_types={"ARMATURE", "MESH"},
                              apply_unit_scale=True, apply_scale_options="FBX_SCALE_ALL", axis_forward="-Z", axis_up="Y",
                              use_mesh_modifiers=False, add_leaf_bones=False, use_armature_deform_only=True,
-                             bake_anim=False, mesh_smooth_type="FACE", path_mode="STRIP", use_tspace=True)
+                             bake_anim=False, mesh_smooth_type="FACE", path_mode="STRIP", use_tspace=True,
+                             colors_type="LINEAR", prioritize_active_color=True)
     log(f"exported {path.relative_to(ROOT)}")
 
 
@@ -390,8 +513,10 @@ def main():
     for mesh in (body, clothes):
         name_materials(mesh, {i: garment_material(m.name) for i, m in enumerate(mesh.data.materials) if m})
 
-    hair = attach_cards([SRC / "Grooms" / "Hair" / f"{n}.fbx" for n in HAIR], skeleton, origin, material("Hair"))
-    brows = attach_cards([SRC / "Grooms" / "Eyebrows" / f"{n}.fbx" for n in BROWS], skeleton, origin, material("Brows"))
+    scalp = BVHTree.FromObject(face, bpy.context.evaluated_depsgraph_get())
+    hair = attach_cards([SRC / "Grooms" / "Hair" / f"{n}.fbx" for n in HAIR], skeleton, origin, material("Hair"), scalp)
+    brows = attach_cards([SRC / "Grooms" / "Eyebrows" / f"{n}.fbx" for n in BROWS], skeleton, origin, material("Brows"), scalp)
+    scalp_mask(face, hair)
 
     # One skinned mesh, standing at the world origin.
     bpy.ops.object.select_all(action="DESELECT")
@@ -425,6 +550,7 @@ def main():
     # merge material slots that now share a material, so each part draws once
     bpy.context.view_layer.objects.active = her
     bpy.ops.object.material_slot_remove_unused()
+    her.data.color_attributes.active_color = her.data.color_attributes[STRAND]  # the one the FBX carries
 
     tris = sum(len(p.vertices) - 2 for p in her.data.polygons)
     zs = [v.co.z for v in her.data.vertices]

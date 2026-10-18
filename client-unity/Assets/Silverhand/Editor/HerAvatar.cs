@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -10,8 +11,8 @@ namespace Silverhand.Editor
     /// <summary>
     /// Imports her MetaHuman avatar (`make quest-her`): Her.fbx from scripts/blender/build_avatar.py and the textures
     /// from scripts/avatar/prepare_textures.py (docs/avatar-pipeline.md). Sets the FBX up as a Humanoid with her face
-    /// shapes, builds one URP Lit material per part (hair, brows and lashes alpha-clipped and two-sided), and maps
-    /// them onto the model. SceneBuilder uses her instead of the Y Bot stand-in once this has run.
+    /// shapes, builds one material per part (URP Lit; hair and brows on Shaders/HairCards.shader, lashes
+    /// alpha-clipped and two-sided), and maps them onto the model. SceneBuilder uses her instead of the Y Bot stand-in once this has run.
     /// </summary>
     public static class HerAvatar
     {
@@ -26,6 +27,13 @@ namespace Silverhand.Editor
             public Color Color;
             public float Smoothness;
             public float Cutoff;  // > 0: alpha-clipped and two-sided
+            public Strands Strands;  // non-null: hair cards (Silverhand/Hair Cards)
+        }
+
+        class Strands
+        {
+            public Color Root, Tip;
+            public float RootShade = 0.45f, Highlight = 1f;
         }
 
         static readonly Dictionary<string, Part> Parts = new()
@@ -36,8 +44,16 @@ namespace Silverhand.Editor
             ["Eye_R"] = new Part { BaseMap = "Her_Eyes_BaseColor", Normal = "Her_Eyes_Normal", Color = Color.white, Smoothness = 0.92f },
             ["Teeth"] = new Part { BaseMap = "Her_Teeth_BaseColor", Normal = "Her_Teeth_Normal", Color = Color.white, Smoothness = 0.6f },
             ["Eyelashes"] = new Part { BaseMap = "Her_Eyelashes_BaseColor", Color = Color.white, Smoothness = 0.2f, Cutoff = 0.3f },
-            ["Hair"] = new Part { BaseMap = "Her_Hair_BaseColor", Color = Color.white, Smoothness = 0.45f, Cutoff = 0.4f },
-            ["Brows"] = new Part { BaseMap = "Her_Brows_BaseColor", Color = Color.white, Smoothness = 0.25f, Cutoff = 0.3f },
+            ["Hair"] = new Part
+            {
+                BaseMap = "Her_Hair_BaseColor", Cutoff = 0.4f,
+                Strands = new Strands { Root = new Color(0.05f, 0.036f, 0.028f), Tip = new Color(0.12f, 0.085f, 0.066f) },  // dark brown
+            },
+            ["Brows"] = new Part
+            {
+                BaseMap = "Her_Brows_BaseColor", Cutoff = 0.3f,  // brows lie on her skin: little shading, little sheen
+                Strands = new Strands { Root = new Color(0.13f, 0.095f, 0.075f), Tip = new Color(0.19f, 0.14f, 0.11f), RootShade = 0.8f, Highlight = 0.3f },
+            },
             ["Shirt"] = new Part { Color = new Color(0.92f, 0.92f, 0.9f), Smoothness = 0.2f },
             ["Shorts"] = new Part { Color = new Color(0.86f, 0.86f, 0.84f), Smoothness = 0.2f },
         };
@@ -109,6 +125,7 @@ namespace Silverhand.Editor
         {
             Directory.CreateDirectory(Materials);
             var lit = Shader.Find("Universal Render Pipeline/Lit");
+            var hair = Shader.Find("Silverhand/Hair Cards") ?? throw new InvalidOperationException("Shaders/HairCards.shader didn't compile");
             var result = new Dictionary<string, Material>();
             foreach (var (name, part) in Parts)
             {
@@ -118,6 +135,22 @@ namespace Silverhand.Editor
                 {
                     m = new Material(lit);
                     AssetDatabase.CreateAsset(m, path);
+                }
+                if (part.Strands is { } strands)
+                {
+                    m.shader = hair;
+                    m.shaderKeywords = Array.Empty<string>();
+                    m.SetTexture("_BaseMap", Load(part.BaseMap));
+                    m.SetFloat("_Cutoff", part.Cutoff);
+                    m.SetColor("_RootColor", strands.Root);
+                    m.SetColor("_TipColor", strands.Tip);
+                    m.SetFloat("_RootShade", strands.RootShade);
+                    m.SetColor("_SpecColor1", new Color(0.24f, 0.23f, 0.22f) * strands.Highlight);
+                    m.SetColor("_SpecColor2", new Color(0.18f, 0.12f, 0.085f) * strands.Highlight);
+                    m.renderQueue = (int)RenderQueue.AlphaTest;
+                    EditorUtility.SetDirty(m);
+                    result[name] = m;
+                    continue;
                 }
                 m.shader = lit;
                 m.SetColor("_BaseColor", part.Color);

@@ -53,12 +53,26 @@ several times what she costs now. The few dropped frames all came while the head
 
 The expressions themselves (smile, jaw, blink) bake cleanly.
 
+## Step 1: hair (2026-10-17)
+
+- **More cards:** LOD1 instead of LOD3, 15,774 triangles instead of 3,940 (her total is now 44,951).
+- **Strand data:** each card vertex carries a "Strand" colour from `build_avatar.py`: R runs root to tip, G is a
+  random value per card. A card's root is the end nearer her scalp, or the higher end when both ends touch skin.
+- **Shader:** `Shaders/HairCards.shader` (hair and brows). Alpha to coverage under the 4× MSAA, sharpened by its
+  screen-space slope; Kajiya-Kay highlights along the strand, nudged per card; darker roots; dark brown.
+- **Scalp:** her scalp is darkened toward her hair colour (`prepare_textures.py`), so skin seen between the cards
+  reads as hair. The mask combines the cards' roots and the groom's root positions for the crown.
+
+[After](images/fidelity-hair-faces.jpg): it reads as hair (a full bun and bangs, soft highlights, no pink scalp),
+and the user agreed in the headset ("it looks much better"). Cost: a short run (28 s) held 72 fps, with GPU load
+36–38% with her in view, against 35% before. The app GPU-time metric read lower than the baseline, which can't be
+right; it seems to depend on the GPU's clock level, so compare load and fps across runs, not GPU time.
+
 ## Plan
 
 In order of what the baseline shows. Each step gets a new `make quest-faces` and `make quest-perf` run, added
 here:
-1. **Hair:** a hair shader with strand highlights, alpha-to-coverage under the 4× MSAA instead of hard clipping,
-   and the groom's root-to-tip colour; the scalp under the cards darkened.
+1. ~~**Hair**~~: done (step 1 above).
 2. **Eyes:** the occlusion shell and tear line back, as cheap blended layers; a wetter eye highlight.
 3. **Lighting:** ambient and key light taken from the room (the passthrough camera's brightness and colour), and
    a soft contact shadow on the floor.
