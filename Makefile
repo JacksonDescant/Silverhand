@@ -51,9 +51,16 @@ quest-setup:  ## apply the Quest project settings to client-unity/ (close the Un
 quest-scene:  ## (re)build the main scene and run Meta's setup fixes, with this Mac's LAN IP baked in (close the Editor first)
 	SILVERHAND_SERVER=$(LAN_IP) $(UNITY_BATCH) -executeMethod Silverhand.Editor.SceneBuilder.Create
 
-quest-animations:  ## import the Mixamo downloads and the BEAT conversation mocap (docs/animations.md) and build her animator; then make quest-scene
-	@if ls client-unity/Imports/Mocap/BEAT/*.bvh >/dev/null 2>&1; then \
-		uv run python -m scripts.avatar.beat_segments && blender -b --factory-startup -P scripts/blender/beat_clips.py; fi
+BEAT = client-unity/Imports/Mocap/BEAT
+
+# The BEAT clips are cut and converted only when a recording or the scripts change: regenerated FBXs differ byte for
+# byte even when nothing in them did, and Git LFS would store every copy.
+$(BEAT)/FBX/.built: $(wildcard $(BEAT)/*.bvh) scripts/avatar/beat_segments.py scripts/blender/beat_clips.py
+	uv run python -m scripts.avatar.beat_segments
+	blender -b --factory-startup -P scripts/blender/beat_clips.py
+	touch $@
+
+quest-animations: $(if $(wildcard $(BEAT)/*.bvh),$(BEAT)/FBX/.built)  ## import the Mixamo downloads and the BEAT conversation mocap (docs/animations.md) and build her animator; then make quest-scene
 	$(UNITY_BATCH) -executeMethod Silverhand.Editor.BodyAnimation.ImportAndBuild
 
 quest-poses:  ## render her in a few frames of some clips (SILVERHAND_POSE_CLIPS=calm_00,talk_00) to client-unity/Imports/Checks/poses.png
