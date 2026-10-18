@@ -24,7 +24,8 @@ namespace Silverhand.Net
     ///
     /// It only connects while the app has focus: if the app is paused mid-connect (taking the headset off, or the
     /// system's own screens while it wakes), LiveKit's native layer times out and is broken for good ("FFI panic").
-    /// If that happens anyway, the app restarts itself.
+    /// If that happens anyway, the app restarts itself. Once connected, it keeps checking that the microphone is
+    /// still capturing, and restarts it if not (WatchMicrophone).
     ///
     /// The Mac's address is <see cref="serverHost"/>, or silverhand.json in the app's files folder, so it can
     /// change without a rebuild: {"server": "192.168.1.69"}
@@ -60,6 +61,17 @@ namespace Silverhand.Net
         GameObject _micObject;
         float _focusedSince;
         bool _restarting;
+        string _micDevice;
+        int _micPosition;
+        float _micStalledSince = -1f, _nextMicCheck;
+
+        void Awake()
+        {
+            // Plain lines for routine logs: with a stack trace on every line, the headset's log buffer rolled over in
+            // under two minutes and lost the evidence of a failed session (2026-10-17).
+            Application.SetStackTraceLogType(LogType.Log, StackTraceLogType.None);
+            Application.SetStackTraceLogType(LogType.Warning, StackTraceLogType.None);
+        }
 
         void OnEnable() => Application.logMessageReceived += WatchForPanic;
         void OnDisable() => Application.logMessageReceived -= WatchForPanic;
@@ -179,21 +191,62 @@ namespace Silverhand.Net
                 NoiseSuppression = true,
                 AutoGainControl = true,
             };
-            _mic = new MicrophoneSource(Microphone.devices[0], _micObject, processing);
+            _micDevice = Microphone.devices[0];
+            _mic = new MicrophoneSource(_micDevice, _micObject, processing);
             var track = LocalAudioTrack.CreateAudioTrack("microphone", _mic, _room);
             var publish = _room.LocalParticipant.PublishTrack(track, new TrackPublishOptions
             {
                 AudioEncoding = new AudioEncoding { MaxBitrate = 48000 },
                 Source = TrackSource.SourceMicrophone,
             });
-            yield return publish;
-            if (publish.IsError)
+            var giveUp = Time.realtimeSinceStartup + 10f;
+            while (!publish.IsDone && Time.realtimeSinceStartup < giveUp)
+                yield return null;
+            if (!publish.IsDone || publish.IsError)
             {
-                Debug.LogError("[Silverhand] couldn't publish the microphone");
+                Debug.LogError($"[Silverhand] couldn't publish the microphone ({(publish.IsDone ? "error" : "no answer in 10 s")}); reconnecting");
+                _connected = false;  // Session() tears the room down and starts again
                 yield break;
             }
             _mic.Start();
             Debug.Log($"[Silverhand] microphone on ({Microphone.devices[0]}; audio processing {(_mic.AudioProcessingEnabled ? "on" : "off")})");
+        }
+
+        void Update() => WatchMicrophone();
+
+        /// <summary>
+        /// The microphone can stop for good without anything noticing: when the app resumes, LiveKit gives it 2 s to
+        /// produce audio, and while the headset wakes the system keeps it muted for longer. The session then carries
+        /// silence (2026-10-17: the room joined, the track published, she heard nothing). Once a second: if the
+        /// microphone's write position hasn't moved for 3 s, restart it.
+        /// </summary>
+        void WatchMicrophone()
+        {
+            if (_mic == null || !_connected || !Application.isFocused || Time.unscaledTime < _nextMicCheck)
+                return;
+            _nextMicCheck = Time.unscaledTime + 1f;
+            var position = Microphone.IsRecording(_micDevice) ? Microphone.GetPosition(_micDevice) : -1;
+            if (position >= 0 && position != _micPosition)
+            {
+                _micPosition = position;
+                _micStalledSince = -1f;
+                return;
+            }
+            if (_micStalledSince < 0f)
+                _micStalledSince = Time.unscaledTime;
+            if (Time.unscaledTime - _micStalledSince < 3f)
+                return;
+            Debug.LogWarning($"[Silverhand] microphone {(position < 0 ? "not recording" : "producing no audio")} for 3 s; restarting it");
+            try
+            {
+                _mic.Stop();
+                _mic.Start();
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[Silverhand] couldn't restart the microphone: {e.Message}");
+            }
+            _micStalledSince = Time.unscaledTime;  // give the restart its 3 s
         }
 
         void WatchForPanic(string message, string stack, LogType type)
@@ -263,6 +316,8 @@ namespace Silverhand.Net
             _mic = null;
             if (_micObject != null)
                 Destroy(_micObject);
+            if (_room is { IsConnected: true })
+                _room.Disconnect();  // given up on (the microphone never published): leave, so the Mac ends that session
             _room = null;
         }
 

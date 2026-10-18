@@ -39,3 +39,13 @@ ReadyForRoomEventRequest … native SDK state is unrecoverable"). It happened wh
 headset woke, then Horizon OS put its own screens up for ~20 s. The room joined, but the microphone never
 published, so she couldn't hear. `SilverhandConnection` now connects only after the app has had focus for 2 s,
 and restarts the app if the panic happens anyway (at most once a minute).
+
+## A silent microphone after the headset wakes (2026-10-17)
+
+A second way the headset lost its voice: the room joined and the microphone track published, but LiveKit's capture
+never started, so the bot received silence. The headset's audio log showed Unity open the mic, then LiveKit's own
+recording never begin. When the app resumes, LiveKit gives the microphone 2 s to produce audio and then gives up
+for good, and while the headset wakes, the system keeps the mic muted longer than that.
+`SilverhandConnection.WatchMicrophone` now restarts the microphone whenever its capture position hasn't moved for
+3 s. Publishing the mic has a 10 s timeout, after which the app leaves the room and reconnects. Routine Unity logs
+carry no stack traces any more, so the headset's log buffer holds about ten times as much.
