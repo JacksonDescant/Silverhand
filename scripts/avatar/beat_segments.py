@@ -15,8 +15,13 @@ ends where her hips are near their average, so one clip crossfades into the next
 written as its own BVH at 30 fps with her hips centred on the origin and turned to face +Z, and lifted so her
 feet stand on y = 0 (BEAT puts the hips at 0);
 scripts/blender/beat_clips.py turns them into FBXs for Unity (Editor/BodyAnimation.cs).
+
+Her face comes from the same moments: BEAT also captured the speaker's face as ARKit blendshape weights (the
+recording's .json, 60 fps). face.json holds each clip's face at 30 fps, frame for frame with its body, as base64
+bytes (weight x 255) per clip; FaceDriver plays it in sync with whichever body clip is playing.
 """
 
+import base64
 import io
 import json
 import re
@@ -164,13 +169,25 @@ def write_clip(name: str, header: list[str], frames: np.ndarray, frame_time: flo
     (CLIPS / f"{name}.bvh").write_text("\n".join(header) + "\n" + motion + body.getvalue())
 
 
+def face_track(face: dict, a: int, b: int, frame_time: float) -> bytes:
+    """The face during body frames a..b, at the clips' 30 fps: one byte per shape per frame (weight x 255)."""
+    weights = np.array([f["weights"] for f in face["frames"]], dtype=np.float32)  # 60 fps, frame k at (k + 1) / 60 s
+    times = np.arange(a, b, FPS_STEP) * frame_time
+    rows = np.clip(np.round(times * 60).astype(int) - 1, 0, len(weights) - 1)
+    return (np.clip(weights[rows], 0, 1) * 255).round().astype(np.uint8).tobytes()
+
+
 def main() -> None:
     CLIPS.mkdir(exist_ok=True)
     for old in CLIPS.glob("*.bvh"):
         old.unlink()
     segments, n = [], {"talk": 0, "calm": 0}
+    faces = {"fps": round(1 / (FPS_STEP / 120)), "shapes": None, "clips": {}}
     for rec in RECORDINGS:
         header, columns, offsets, frames, frame_time = load(BEAT / f"{rec}.bvh")
+        face = json.loads((BEAT / f"{rec}.json").read_text()) if (BEAT / f"{rec}.json").exists() else None
+        if face is not None:
+            faces["shapes"] = face["names"]
         floor = ground(frames, columns, offsets)
         energy = gesturing(frames, columns, frame_time)
         talk = talking(frames, frame_time, energy, runs(words(BEAT / f"{rec}.TextGrid")))
@@ -180,6 +197,8 @@ def main() -> None:
                 name = f"{kind}_{n[kind]:02d}"
                 n[kind] += 1
                 write_clip(name, header, frames[a:b], frame_time, floor)
+                if face is not None:
+                    faces["clips"][name] = base64.b64encode(face_track(face, a, b, frame_time)).decode()
                 segments.append({"name": name, "recording": rec, "kind": kind,
                                  "start": round(a * frame_time, 2), "end": round(b * frame_time, 2),
                                  "arm_speed": round(float(energy[a:b].mean()), 1),
@@ -188,6 +207,9 @@ def main() -> None:
               f"talking {np.mean([energy[a:b].mean() for a, b in talk]):.0f}, "
               f"calm {np.mean([energy[a:b].mean() for a, b in quiet]):.0f}")
     (BEAT / "segments.json").write_text(json.dumps(segments, indent=1))
+    if faces["clips"]:
+        (BEAT / "face.json").write_text(json.dumps(faces))
+        print(f"wrote face.json: {len(faces['clips'])} clips x {len(faces['shapes'])} face shapes at {faces['fps']} fps")
     total = {k: round(sum(s["end"] - s["start"] for s in segments if s["kind"] == k), 1) for k in n}
     print(f"wrote {len(segments)} clips to {CLIPS.relative_to(REPO_ROOT)}: {total['talk']} s talking, "
           f"{total['calm']} s calm")

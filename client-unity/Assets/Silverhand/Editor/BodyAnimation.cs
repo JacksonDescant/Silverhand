@@ -29,6 +29,7 @@ namespace Silverhand.Editor
         public const string AvatarModel = AvatarDir + "/YBot.fbx";
         public const string ClipDir = "Assets/Silverhand/Animations/Mixamo";
         public const string MocapDir = "Assets/Silverhand/Animations/BEAT";
+        public const string FaceMocap = MocapDir + "/face.json";
         public const string ControllerPath = "Assets/Silverhand/Animations/Body.controller";
         const string MaskPath = "Assets/Silverhand/Animations/UpperBody.mask";
         const string ArmsMaskPath = "Assets/Silverhand/Animations/Arms.mask";
@@ -153,6 +154,9 @@ namespace Silverhand.Editor
                 AssetDatabase.DeleteAsset(stale);
             foreach (var file in files)
                 File.Copy(file, $"{MocapDir}/{Path.GetFileName(file)}", true);
+            var face = Path.Combine(source, "..", "face.json");  // her face in each clip (FaceDriver)
+            if (File.Exists(face))
+                File.Copy(face, FaceMocap, true);
             AssetDatabase.Refresh();
 
             Avatar avatar = null;  // the first clip's skeleton; they all share it

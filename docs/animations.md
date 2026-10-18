@@ -88,3 +88,14 @@ picked gestures as one of the most unnatural parts of her (2026-10-17). Now:
   vary every time, so the conversation mocap underneath keeps going. The director's listening nods are about half
   the size of the nods she chooses.
 - **Wave and point** stay Mixamo clips, on a right-arm mask: the rest of her keeps the mocap and her gaze.
+
+## Her face: recorded with her body (BEAT)
+
+BEAT captured the speaker's face too: ARKit blendshape weights at 60 fps, in each recording's `.json` (34 MB
+each, downloaded 2026-10-17). `beat_segments.py` cuts each clip's face along with its body into `face.json` (30 fps,
+one byte per shape per frame), and `BodyAnimation.ImportMocap` copies it to `Assets/Silverhand/Animations/BEAT/`.
+`FaceDriver` plays the face of whichever conversation clip her body is playing, crossfading with it. While she
+walks, sits or leans, it keeps playing the last clip's face on its own clock. It takes her brows, blinks, squints,
+cheeks, sneers, smiles, frowns and dimples, at 1.25× (phone-captured weights are small). Her jaw and lips stay
+with her own voice, and the brain's emotions add on top. Her upper lids also follow her eyes (down when she
+looks down, up when she looks up). `make quest-faces` shows the recorded face at three moments of talk_03.

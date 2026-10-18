@@ -72,6 +72,7 @@ namespace Silverhand.Body
 
         int _stanceLayer = -1, _armsLayer = -1;
         readonly List<int> _calmClips = new(), _talkClips = new();
+        readonly Dictionary<int, string> _clipNames = new();
         float _stanceWeight, _armsWeight;
         bool _stanceTalking;
         int _stanceClip;
@@ -124,6 +125,7 @@ namespace Silverhand.Body
                 if (!_anim.HasState(_stanceLayer, state))
                     return;
                 into.Add(state);
+                _clipNames[state] = $"{kind}_{i:00}";
             }
         }
 
@@ -504,6 +506,33 @@ namespace Silverhand.Body
             _armsWeight = Mathf.MoveTowards(_armsWeight, talking ? 0f : quietArms, Time.deltaTime);
             if (_armsLayer >= 0)
                 _anim.SetLayerWeight(_armsLayer, _armsWeight * _stanceWeight);
+        }
+
+        /// <summary>Which conversation clip her body is playing and how far in (seconds), and during a crossfade the
+        /// next one and how far the fade has got, so her face can follow the same recording (FaceDriver). Weight is the
+        /// Stance layer's: 0 while she walks, turns, sits or leans.</summary>
+        public bool StancePlayback(out string clip, out float seconds, out string next, out float nextSeconds,
+            out float blend, out float weight)
+        {
+            clip = next = null;
+            seconds = nextSeconds = blend = weight = 0f;
+            if (_stanceLayer < 0)
+                return false;
+            weight = _stanceWeight;
+            var current = _anim.GetCurrentAnimatorStateInfo(_stanceLayer);
+            if (!_clipNames.TryGetValue(current.shortNameHash, out clip))
+                return false;
+            seconds = Mathf.Min(current.normalizedTime, 1f) * current.length;
+            if (_anim.IsInTransition(_stanceLayer))
+            {
+                var upcoming = _anim.GetNextAnimatorStateInfo(_stanceLayer);
+                if (_clipNames.TryGetValue(upcoming.shortNameHash, out next))
+                {
+                    nextSeconds = Mathf.Min(upcoming.normalizedTime, 1f) * upcoming.length;
+                    blend = _anim.GetAnimatorTransitionInfo(_stanceLayer).normalizedTime;
+                }
+            }
+            return true;
         }
 
         void Talk()

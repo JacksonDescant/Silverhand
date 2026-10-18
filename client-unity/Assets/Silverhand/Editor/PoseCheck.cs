@@ -125,6 +125,11 @@ namespace Silverhand.Editor
                 ("talking", new() { ["jawOpen"] = 0.3f, ["mouthFunnel"] = 0.08f, ["mouthLowerDownLeft"] = 0.12f, ["mouthLowerDownRight"] = 0.12f }, false),
                 ("blink", new() { ["eyeBlinkLeft"] = 1f, ["eyeBlinkRight"] = 1f }, false),
             };
+            // Her recorded face (FaceDriver, from BEAT) at a few moments of one talking clip, as she shows it (x0.9).
+            var recorded = AssetDatabase.LoadAssetAtPath<TextAsset>(BodyAnimation.FaceMocap);
+            if (recorded != null)
+                rows = rows.Concat(new[] { 2.5f, 6f, 9.5f }.Select(at => ($"recorded, talk_03 at {at} s",
+                    FaceDriver.RecordedFace(recorded, "talk_03", at).ToDictionary(kv => kv.Key, kv => kv.Value * 0.9f), false))).ToArray();
             var columns = new (string name, float distance, float yaw)[] { ("2 m", 2f, 0f), ("1 m", 1f, 0f), ("1 m, 3/4", 1f, 35f), ("0.5 m", 0.5f, 0f) };
 
             var camera = new GameObject("Face Camera").AddComponent<Camera>();

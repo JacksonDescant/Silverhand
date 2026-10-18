@@ -167,6 +167,10 @@ namespace Silverhand.Editor
                     var driver = her.AddComponent<FaceDriver>();
                     Set(driver, "connection", connection);
                     Set(driver, "face", face);
+                    Set(driver, "body", body);
+                    var recordedFaces = AssetDatabase.LoadAssetAtPath<TextAsset>(BodyAnimation.FaceMocap);
+                    if (recordedFaces != null)
+                        Set(driver, "faceMocap", recordedFaces);
                 }
             }
             else
