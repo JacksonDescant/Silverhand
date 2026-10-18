@@ -63,7 +63,7 @@ namespace Silverhand.Net
         bool _restarting;
         string _micDevice;
         int _micPosition;
-        float _micStalledSince = -1f, _nextMicCheck;
+        float _micMovedAt;
 
         void Awake()
         {
@@ -217,24 +217,27 @@ namespace Silverhand.Net
         /// <summary>
         /// The microphone can stop for good without anything noticing: when the app resumes, LiveKit gives it 2 s to
         /// produce audio, and while the headset wakes the system keeps it muted for longer. The session then carries
-        /// silence (2026-10-17: the room joined, the track published, she heard nothing). Once a second: if the
-        /// microphone's write position hasn't moved for 3 s, restart it.
+        /// silence (2026-10-17: the room joined, the track published, she heard nothing). Every frame: if the
+        /// microphone's write position hasn't moved for 3 s, restart it. Every frame, not every second: the capture
+        /// buffer loops once a second and its position moves in blocks, so readings a second apart often matched
+        /// exactly, and the first version restarted a working microphone every few seconds, chopping up what the user
+        /// said.
         /// </summary>
         void WatchMicrophone()
         {
-            if (_mic == null || !_connected || !Application.isFocused || Time.unscaledTime < _nextMicCheck)
+            if (_mic == null || !_connected || !Application.isFocused)
+            {
+                _micMovedAt = Time.unscaledTime;
                 return;
-            _nextMicCheck = Time.unscaledTime + 1f;
+            }
             var position = Microphone.IsRecording(_micDevice) ? Microphone.GetPosition(_micDevice) : -1;
             if (position >= 0 && position != _micPosition)
             {
                 _micPosition = position;
-                _micStalledSince = -1f;
+                _micMovedAt = Time.unscaledTime;
                 return;
             }
-            if (_micStalledSince < 0f)
-                _micStalledSince = Time.unscaledTime;
-            if (Time.unscaledTime - _micStalledSince < 3f)
+            if (Time.unscaledTime - _micMovedAt < 3f)
                 return;
             Debug.LogWarning($"[Silverhand] microphone {(position < 0 ? "not recording" : "producing no audio")} for 3 s; restarting it");
             try
@@ -246,7 +249,7 @@ namespace Silverhand.Net
             {
                 Debug.LogError($"[Silverhand] couldn't restart the microphone: {e.Message}");
             }
-            _micStalledSince = Time.unscaledTime;  // give the restart its 3 s
+            _micMovedAt = Time.unscaledTime;  // give the restart its 3 s
         }
 
         void WatchForPanic(string message, string stack, LogType type)

@@ -47,5 +47,7 @@ never started, so the bot received silence. The headset's audio log showed Unity
 recording never begin. When the app resumes, LiveKit gives the microphone 2 s to produce audio and then gives up
 for good, and while the headset wakes, the system keeps the mic muted longer than that.
 `SilverhandConnection.WatchMicrophone` now restarts the microphone whenever its capture position hasn't moved for
-3 s. Publishing the mic has a 10 s timeout, after which the app leaves the room and reconnects. Routine Unity logs
+3 s, checked every frame. The first version checked once a second and fired falsely: the capture buffer loops once
+a second and its position moves in blocks, so readings a second apart often matched exactly. It restarted a working
+mic every few seconds and chopped up what the user said. Publishing the mic has a 10 s timeout, after which the app leaves the room and reconnects. Routine Unity logs
 carry no stack traces any more, so the headset's log buffer holds about ten times as much.
