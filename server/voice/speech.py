@@ -6,7 +6,12 @@ follows the conversation rather than reading lines cold:
 - what she has already said in this reply.
 
 A chunk's audio streams out as MiniCPM makes it (minicpm.Voice.stream), a second of speech at a time, so her first
-sound doesn't wait for the whole chunk.
+sound doesn't wait for the whole chunk. Her speaking rate (`speed`) is applied in the codec's mel domain
+(`pace: mel`, token2wav.MelPace) or, the older way, by WSOLA on the audio (`pace: wsola`, pacing.py).
+
+Chunks are voiced separately, and MiniCPM leaves only 10-30 ms of silence at either end of one, so back to back two
+sentences could run together ("...late.Or maybe..."), where inside one call it pauses 0.15-0.6 s between them. A
+later chunk of a reply is held back until the gap is at least `sentence_gap`.
 
 Her body cues (SpeechCueFrame, from server/voice/body.py) are timed to her voice. Each is sent between the audio
 frames of the chunk it falls in, at its character-proportional place in that chunk's audio. Pipecat's output
@@ -41,6 +46,22 @@ from server.voice.pacing import Stretch
 
 def _pcm16(audio: np.ndarray) -> bytes:
     return (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
+
+
+def quiet_edge(pcm: bytes, from_end: bool = False) -> int:
+    """Samples of near-silence at the start (or the end) of 16-bit audio: 10 ms frames 30 dB under its loudest."""
+    x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+    frame = minicpm.SAMPLE_RATE // 100
+    n = len(x) // frame
+    if n == 0:
+        return len(x)
+    rms = np.sqrt((x[: n * frame].reshape(n, frame) ** 2).mean(axis=1))
+    loud = rms > max(rms.max() * 10 ** (-30 / 20), 1.0)
+    if not loud.any():
+        return len(x)
+    if from_end:
+        return int(np.argmax(loud[::-1])) * frame + len(x) - n * frame
+    return int(np.argmax(loud)) * frame
 
 
 class CueTimer:
@@ -89,15 +110,20 @@ def interleave_cues(pcm: bytes, start: int, length: int, cues: list[SpeechCueFra
 
 class MiniCPMSpeech(TTSService):
     def __init__(self, *, voice: minicpm.Voice, heard: Callable[[], str], chunk_growth: float = 3.0,
-                 first_chunk_min: int = 15, speed: float = 1.0, **kwargs):
+                 first_chunk_min: int = 15, speed: float = 1.0, pace: str = "mel", sentence_gap: float = 0.2,
+                 **kwargs):
         settings = TTSSettings(model="MiniCPM-o-4_5", voice="reference", language=Language.EN)
         super().__init__(push_start_frame=True, push_stop_frames=True, sample_rate=minicpm.SAMPLE_RATE,
                          settings=settings, **kwargs)
         self._text_aggregator = GrowingChunkAggregator(growth=chunk_growth, first_min=first_chunk_min)
         self._voice = voice
         self._heard = heard  # what the reply in progress answers
-        self._speed = speed  # her speaking rate, applied to the audio (pacing.py)
+        if pace not in ("mel", "wsola"):
+            raise ValueError(f"senses.speech.pace {pace!r}: mel or wsola")
+        self._speed, self._pace = speed, pace  # her speaking rate, and where it's applied
+        self._gap = round(sentence_gap * minicpm.SAMPLE_RATE)  # least silence between two chunks' sentences
         self._said: dict[str, str] = {}  # context_id -> what she has said of that reply so far
+        self._trail: dict[str, int] = {}  # context_id -> samples of silence the reply's last chunk ended with
         self._cues: list[SpeechCueFrame] = []  # body cues of the reply in progress, not yet sent
         self._voiced = 0  # characters of the reply's text handed to her voice so far
         self._last_chunk = False  # the chunk being voiced is the reply's last
@@ -132,26 +158,38 @@ class MiniCPMSpeech(TTSService):
         self._cues = [c for c in self._cues if c not in mine]
         return start, length, mine
 
-    async def _audio(self, text: str, context_id: str) -> AsyncIterator[tuple[bytes, int]]:
+    async def _audio(self, text: str, context_id: str) -> AsyncIterator[tuple[bytes, int | None]]:
         """Her voice for a chunk as it's made: (16-bit audio, the chunk's whole length in samples as best known).
-        MiniCPM and the speed-up run on the MLX thread, a window at a time."""
+        A pause put in before a later chunk comes with None for the length. MiniCPM and the speed-up run on the
+        MLX thread, a window at a time."""
         said_before = self._said.get(context_id, "")
         self._said = {context_id: f"{said_before} {text}".strip()}
-        voice = self._voice.stream(text, heard=self._heard(), said_before=said_before)
-        pace = Stretch(self._speed)
+        trail = self._trail.pop(context_id, None) if said_before else None
+        mel_speed, wsola_speed = (self._speed, 1.0) if self._pace == "mel" else (1.0, self._speed)
+        voice = self._voice.stream(text, heard=self._heard(), said_before=said_before, speed=mel_speed)
+        wsola = Stretch(wsola_speed)
 
         def next_piece() -> tuple[bytes, int] | None:
             spoken = next(voice, None)
             if spoken is None:
                 return None
-            return _pcm16(pace.push(spoken.audio)), round(spoken.length / self._speed)
+            return _pcm16(wsola.push(spoken.audio)), round(spoken.length / wsola_speed)
 
-        total = 0
+        total, tail = 0, b""
         try:
             while (piece := await mlx_thread.run(next_piece)) is not None:
                 pcm, total = piece
+                if trail is not None and pcm:
+                    pause = self._gap - trail - quiet_edge(pcm)
+                    if pause > 0:
+                        yield bytes(2 * pause), None
+                    trail = None
+                tail = (tail + pcm)[-2 * minicpm.SAMPLE_RATE :]
                 yield pcm, total
-            yield await mlx_thread.run(lambda: _pcm16(pace.flush())), total
+            pcm = await mlx_thread.run(lambda: _pcm16(wsola.flush()))
+            tail = (tail + pcm)[-2 * minicpm.SAMPLE_RATE :]
+            self._trail = {context_id: quiet_edge(tail, from_end=True)}
+            yield pcm, total
         finally:
             mlx_thread.executor().submit(voice.close)  # stopped early (interrupted): after the window in progress
 
@@ -164,7 +202,7 @@ class MiniCPMSpeech(TTSService):
             await self.start_tts_usage_metrics(text)
             async with aclosing(self._audio(text, context_id)) as audio:
                 async for pcm, total in audio:
-                    for part in cues.place(pcm, total):
+                    for part in [pcm] if total is None else cues.place(pcm, total):
                         if isinstance(part, dict):
                             yield OutputTransportMessageFrame(message=part)
                             continue

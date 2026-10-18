@@ -20,6 +20,15 @@ from pipecat.utils.text.base_text_aggregator import Aggregation, AggregationType
 from pipecat.utils.text.simple_text_aggregator import SimpleTextAggregator
 
 
+def _join(held: str, sentence: str) -> str:
+    """Pipecat ends a sentence inside an ellipsis ("it's just.." then ". interesting."), and joined with a space it
+    reached her voice as "just.. . interesting.". Put the ellipsis back together; at the start of a chunk, drop the
+    stray dot."""
+    if sentence.startswith("."):
+        return held + sentence if held else sentence.lstrip(". ")
+    return f"{held} {sentence}".strip()
+
+
 class GrowingChunkAggregator(SimpleTextAggregator):
     def __init__(self, growth: float = 3.0, first_min: int = 15, **kwargs):
         super().__init__(**kwargs)
@@ -32,13 +41,15 @@ class GrowingChunkAggregator(SimpleTextAggregator):
         for char in text:
             self._text += char
             if sentence := await self._check_sentence_with_lookahead(char):
-                self._held = f"{self._held} {sentence.text}".strip()
+                self._held = _join(self._held, sentence.text.strip())
+                if self._held.endswith(".."):  # an ellipsis Pipecat cut short: its last dot is still to come
+                    continue
                 if len(self._held) >= (self._growth * self._last if self._last else self._first_min):
                     chunk, self._held, self._last = self._held, "", len(self._held)
                     yield Aggregation(text=chunk, type=AggregationType.SENTENCE)
 
     async def flush(self) -> Aggregation | None:
-        rest = f"{self._held} {self._text.strip()}".strip()
+        rest = _join(self._held, self._text.strip())
         await self.reset()
         return Aggregation(text=rest, type=AggregationType.SENTENCE) if rest else None
 

@@ -132,7 +132,8 @@ def build_stages() -> VoiceStages:
     body = BodyBridge(world=world, cfg=cfg["body"], log_path=brain.session.path.with_suffix(".body.jsonl"))
     speech_cfg = cfg["senses"]["speech"]
     speech = MiniCPMSpeech(voice=load_voice(), heard=lambda: brain.replying_to, chunk_growth=speech_cfg["chunk_growth"],
-                           first_chunk_min=speech_cfg["first_chunk_min"], speed=speech_cfg["speed"])
+                           first_chunk_min=speech_cfg["first_chunk_min"], speed=speech_cfg["speed"],
+                           pace=speech_cfg["pace"], sentence_gap=speech_cfg["sentence_gap"])
     vad, turn = cfg["turn"]["vad"], cfg["turn"]["smart_turn"]
     user_agg, assistant_agg = LLMContextAggregatorPair(
         LLMContext(),  # only carries the user's words to the brain; the brain keeps the real history

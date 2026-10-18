@@ -1,10 +1,13 @@
-"""Her speaking rate: MiniCPM's speech made faster without changing its pitch (WSOLA time-scale modification).
+"""Her speaking rate by WSOLA time-scale modification on the audio: `senses.speech.pace: wsola`.
 
 MiniCPM takes no speed instruction (instructions moved delivery at random), and with the p056 voice it speaks at
 ~155–175 wpm. The user wanted her quicker, so each chunk is time-compressed by `senses.speech.speed` before it
-plays. Her voice arrives in pieces (token2wav.py), so the stretch runs on a stream: each piece gives back the audio
-that's final, and the result is the same however the chunk is cut. NumPy on float32 audio at 24 kHz, a few ms per
-chunk.
+plays. Since 2026-10-17 the default is `pace: mel` (token2wav.MelPace), which speeds up the codec's mel before the
+vocoder: on her vocoded speech WSOLA's splices added rough, aperiodic frames (14.4% -> 17.0% of voiced frames;
+docs/decisions.md row 29). This stays as the switch back.
+
+Her voice arrives in pieces (token2wav.py), so the stretch runs on a stream: each piece gives back the audio that's
+final, and the result is the same however the chunk is cut. NumPy on float32 audio at 24 kHz, a few ms per chunk.
 """
 
 import numpy as np

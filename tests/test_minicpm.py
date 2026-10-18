@@ -51,7 +51,7 @@ def test_a_chunks_length_is_estimated_until_its_last_speech_token(monkeypatch):
     from server.voice.token2wav import SAMPLES_PER_TOKEN
 
     class Codec:  # one piece per 10 tokens, the way windows come out
-        def stream(self, tokens):
+        def stream(self, tokens, speed):
             said = []
             for token in tokens:
                 said.append(token)

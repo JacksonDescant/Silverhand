@@ -108,3 +108,20 @@ def test_short_and_empty_streams(codec):
     stream, _ = codec
     assert [list(p) for p in stream.stream(Pulled(5))] == [list(range(5))]
     assert list(stream.stream(Pulled(0))) == []
+
+
+def test_mel_pace_streamed_is_the_same_as_all_at_once():
+    import itertools
+
+    from server.voice.token2wav import MelPace
+
+    rng = np.random.default_rng(3)
+    mel = mx.array(rng.standard_normal((1, 80, 137)).astype(np.float32))
+    whole = MelPace(1.2).push(mel, last=True)
+    assert whole.shape[2] == int(137 / 1.2)  # CosyVoice's length: int(n / speed)
+    for _ in range(5):
+        cuts = sorted({0, 137, *rng.integers(1, 136, 4).tolist()})
+        pace = MelPace(1.2)
+        parts = [pace.push(mel[:, :, a:b], last=b == 137) for a, b in itertools.pairwise(cuts)]
+        assert mx.array_equal(mx.concatenate(parts, axis=2), whole)
+    assert MelPace(1.0).push(mel, last=False) is mel

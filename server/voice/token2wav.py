@@ -8,6 +8,10 @@ decodes the same model in rolling windows, the chunk-causal way Step-Audio2's ow
   frames are denoised once, at startup, attending only to each other, and every block's keys and values at every
   step are kept. A window's new frames are denoised attending to that cache and the last `keep` frames she has
   already said, so a window costs only its own frames.
+- Her speaking rate, optionally (`speed`): the mel stream is resampled in time before the vocoder, the way
+  CosyVoice changes speed, so the vocoder makes a waveform at the new rate rather than one being cut up and
+  overlap-added afterwards (pacing.py). On her replies a 1.2x WSOLA added rough, aperiodic frames (14.4% -> 17.0%
+  of voiced frames); this added none (docs/decisions.md row 29).
 - HiFT vocoder: each window re-vocodes the previous window's last `overlap` mel frames, which lacked right
   context, with the same excitation signal, and crossfades over them. That audio (160 ms) is held back until the
   next window, or the end.
@@ -53,11 +57,13 @@ class StreamingToken2Wav:
         fade = np.sin(np.linspace(0, np.pi / 2, overlap * FRAME, dtype=np.float32)) ** 2
         self._fade_in, self._fade_out = mx.array(fade), mx.array(1 - fade)
 
-    def stream(self, tokens: Iterable[int]) -> Iterator[np.ndarray]:
-        """float32 24 kHz audio, piece by piece, for `tokens` (MiniCPM's speech tokens, in order)."""
+    def stream(self, tokens: Iterable[int], speed: float = 1.0) -> Iterator[np.ndarray]:
+        """float32 24 kHz audio, piece by piece, for `tokens` (MiniCPM's speech tokens, in order), `speed` times
+        faster than MiniCPM says it."""
         tokens, said, ended = iter(tokens), [], False
         done, size = 0, self._first  # tokens already decoded; the next window's size
         spoken = None  # the cache of frames already said
+        pace = MelPace(speed)
         vocoder = _Vocoder(self._hift, self._overlap, self._fade_in, self._fade_out)
         while not (ended and done == len(said)):
             while not ended and len(said) < done + size + self._lookahead:
@@ -72,7 +78,8 @@ class StreamingToken2Wav:
                     yield vocoder.finish()
                 break
             mel, spoken = self._window_mel(said, done, end, spoken)
-            yield vocoder.push(mel, last=ended and end == len(said))
+            last = ended and end == len(said)
+            yield vocoder.push(pace.push(mel, last), last)
             done, size = end, self._window
 
     def _window_mel(self, said: list[int], start: int, end: int, spoken):
@@ -166,6 +173,39 @@ def _block(block, x, c, past):
     return x, (k.astype(CACHE_DTYPE), v.astype(CACHE_DTYPE), mx.contiguous(conv_in[:, -CONV_TAIL:]))
 
 
+class MelPace:
+    """A mel stream made `speed` times faster, window by window, with the same result as all at once: output frame
+    k is input position (k + 0.5) * speed - 0.5, linearly interpolated between the frames either side (CosyVoice's
+    F.interpolate, align_corners=False). A frame waits for the next input frame unless the stream has ended."""
+
+    def __init__(self, speed: float):
+        self._speed = speed
+        self._held = None  # input frames from `_base` on, still needed
+        self._base = 0  # absolute index of the first held frame
+        self._seen = 0  # input frames so far
+        self._made = 0  # output frames so far
+
+    def push(self, mel: mx.array, last: bool) -> mx.array:
+        if abs(self._speed - 1.0) < 1e-3:
+            return mel
+        held = mel if self._held is None else mx.concatenate([self._held, mel], axis=2)
+        self._seen += mel.shape[2]
+        pos = []
+        while True:
+            p = max((self._made + len(pos) + 0.5) * self._speed - 0.5, 0.0)
+            if p > self._seen - 1 or (not last and int(p) + 1 > self._seen - 1):
+                break
+            pos.append(p)
+        self._made += len(pos)
+        lo = np.floor(np.array(pos)).astype(np.int32)
+        hi = np.minimum(lo + 1, self._seen - 1)
+        weight = mx.array((np.array(pos) - lo).astype(np.float32))
+        out = held[:, :, mx.array(lo - self._base)] * (1 - weight) + held[:, :, mx.array(hi - self._base)] * weight
+        keep = min(int(max((self._made + 0.5) * self._speed - 0.5, 0.0)), self._seen)  # the next frame's left side
+        self._held, self._base = held[:, :, keep - self._base :], keep
+        return out
+
+
 class _Vocoder:
     """HiFT over consecutive mel windows without seams.
 
@@ -185,6 +225,8 @@ class _Vocoder:
         held = 0
         if self._mel is not None:
             mel, held = mx.concatenate([self._mel, mel], axis=2), self._mel.shape[2]
+        if mel.shape[2] == 0:
+            return np.zeros(0, np.float32)
         source = self._excite(self._hift.f0_predictor(mel)[:, held:])
         if self._source is not None:
             source = mx.concatenate([self._source, source], axis=2)

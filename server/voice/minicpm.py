@@ -57,7 +57,8 @@ TRAILER = "|||"
 @dataclass(frozen=True)
 class Spoken:
     audio: np.ndarray  # the next stretch of her voice: float32 at 24 kHz
-    length: int  # the whole chunk's length in samples: estimated from its text until her last speech token, then exact
+    length: int  # the whole chunk's length in samples: estimated from its text until her last speech token, then
+    # known (exactly, unless sped up)
 
 
 def expected_samples(text: str) -> int:
@@ -175,14 +176,15 @@ class Voice:
         self._sampling = _sampling(config, temperature, top_p)
         self.speak("Hi.")  # the first call after loading took ~2 s longer (Metal kernels compiling, weights paging in)
 
-    def stream(self, text: str, *, heard: str = "", said_before: str = "") -> Iterator[Spoken]:
-        """Her voice for `text`, a window at a time (a second of speech each, ~0.1 s apart)."""
+    def stream(self, text: str, *, heard: str = "", said_before: str = "", speed: float = 1.0) -> Iterator[Spoken]:
+        """Her voice for `text`, a window at a time (a second of speech each, ~0.1 s apart), `speed` times faster
+        than MiniCPM says it (token2wav.MelPace)."""
         tokens = _Counted(_speech_tokens(self._model.tts, self._embeddings(text, heard, said_before),
                                          max_tokens=min(2048, 60 + 6 * len(text)), sampling=self._sampling))
         estimate = expected_samples(text)
-        for audio in self._stream.stream(tokens):
+        for audio in self._stream.stream(tokens, speed):
             said = tokens.count * SAMPLES_PER_TOKEN
-            yield Spoken(audio, said if tokens.done else max(estimate, said))
+            yield Spoken(audio, round((said if tokens.done else max(estimate, said)) / speed))
 
     def speak(self, text: str, *, heard: str = "", said_before: str = "") -> np.ndarray:
         """float32 audio at 24 kHz, all at once."""

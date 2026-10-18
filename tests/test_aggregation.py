@@ -79,3 +79,9 @@ def test_interruption_drops_held_text_and_rearms():
         return [a.text async for a in agg.aggregate("A new reply starts. More. ")]
 
     assert asyncio.run(go()) == ["A new reply starts."]
+
+
+def test_an_ellipsis_stays_whole():
+    assert run(["Not that I mind, it's just", "... interesting."], first_min=0) == ["Not that I mind, it's just... interesting."]
+    assert run(["I don't know. Something simple. Like... Goose?"]) == ["I don't know. Something simple.", "Like... Goose?"]
+    assert run(["Wait... what?"]) == ["Wait... what?"]

@@ -45,6 +45,7 @@ Architecture and model decisions, with the reasoning and sources behind each one
 | 26 | Hearing engine, and a memory cap (2026-10-17) | MiniCPM-o transcribes them (~0.48 s) | **Parakeet-TDT v2** transcribes (`senses.hearing.engine: parakeet`, the user's choice for speed); MiniCPM-o stays one line away (`engine: minicpm`) and still voices her. **MLX buffer cache capped at 2 GB** in the voice process (`senses.mlx_cache_gb`). | Parakeet: 35-56 ms per utterance on the smoke clips, all 8 lines right, confidence 0.95-1.00 (the same geometric-mean score drives "may have misheard", threshold 0.5 as before 2026-10-16); +1.2 GB. With a recorded real voice through the fake headset, turn end to brain went ~1.4 s -> ~0.3 s on turns that clearly ended, and voice-to-voice median 2.29 s (was 3.4 s in the headset). The cache: active memory stayed at 12.3 GB, but MLX's cache of freed buffers grew with every differently-sized utterance (8.8 GB after two replies) and reached 50 GB in one headset session, swapping the brain out (replies 4-14 s). |
 | 27 | Her voice streamed (2026-10-17) | Each chunk voiced whole: hidden states over the full prompt, every speech token, a one-shot token2wav decode, then the speed-up; her first sound waited for all of it | **Streamed:** token2wav decoded in rolling windows as the speech tokens arrive (`server/voice/token2wav.py`), the speed-up on a stream, the speech prompt's fixed start kept as a KV cache. `first_chunk_min` stays 15. | The user wanted faster replies, and voicing the first chunk was the biggest piece left. `make voice-smoke`, 10 turns each, old and new alternated: speech start (brain first token to her first sound) median 2.00 → 0.97 s, voice-to-voice 2.77 → 1.56 s, stalls 4 → 0. `make body-smoke --recorded`, 2 runs each: speech start 2.61 → 0.91 s, MiniCPM time to first audio 2.31 → 0.63 s, all checks pass. The ~0.6 s target isn't met: what's left is the brain writing its first sentence (~0.3–0.4 s) and ~0.45 s of voicing while the brain shares the GPU. Same words: identical speech tokens transcribe the same streamed or one-shot. +0.3 GB. Details in the 2026-10-17 section at the end. |
 | 28 | Her standing body (2026-10-17) | Mixamo idle clips, fidgets, and a Mixamo talking clip at 25% over her upper body | **Real conversation mocap** while she stands still: 16 talking and 16 calm clips from two BEAT recordings of one speaker (Sophie), crossfaded by her voice on a full-body Stance layer, arms eased 40% toward rest while she's quiet (`docs/animations.md`). Sitting stays Mixamo for now. | The user found the animations killed immersion (sitting, standing idle, talking body language) and chose real mocap. BEAT is free, records real conversations with word timings, and its skeleton maps straight to Unity's Humanoid. Its speaker barely pauses (longest 1.6 s), so listening uses her calmest stretches (about half her average arm motion). Rendered checks on her (`make quest-poses`): grounded, facing forward, natural weight shifts, gestures clear of her body. |
+| 29 | Her voice quality (2026-10-17) | Speed-up by WSOLA on the audio; chunks played back to back; "..." reached her voice as ".. ." | **Speed-up in the codec's mel** before the vocoder (`senses.speech.pace: mel`, CosyVoice's own speed control; `wsola` stays as a switch), **at least 0.2 s between two chunks' sentences** (`senses.speech.sentence_gap`), and the ellipsis kept whole. | The user found her voice robotic in the headset. Each stage switched on and off on the same speech tokens: WSOLA added rough, aperiodic voiced frames (14.4% -> 17.0%, in all 5 replies; the mel speed-up added none), and chunk joins sometimes left 20-50 ms between sentences where MiniCPM pauses 0.15-0.6 s inside a call. Streaming, pitch range (wider than the reference), flow steps, guidance, token temperature and the LiveKit path (0 loss, no concealment) weren't the cause. The largest gap is the vocoder itself (resynthesizing the human reference makes ~75% more frames rough), which needs another model. First audio unchanged (~110 ms after its tokens); voice-smoke 0 stalls, 0% word error. Before/after WAVs in data/voice-quality/. |
 
 **Estimated memory budget:** ~22–30 GB total, against a 45 GB cap.
 
@@ -259,3 +260,36 @@ The smoke test's word error for the new code (mean 4.5%) is all the transcriber'
 **first_chunk_min stays 15.** With streaming, `first_chunk_min: 0` gave a speech start median of 0.88 s against 0.97 s, but replies that open short weren't faster (median 1.20 s over 8 replies, against 0.92 s over 5), and one 130 ms gap came back in 15 replies. Held back, a short opener now costs only the brain's time to write the next sentence.
 
 Sources: Step-Audio 2 (chunked token2wav streaming with flow and vocoder caches): https://github.com/stepfun-ai/Step-Audio2 · CosyVoice 2 (chunk-aware causal flow matching): https://arxiv.org/abs/2412.10117
+
+## 2026-10-17 — Her voice quality (row 29)
+
+**Why.** After testing her MetaHuman body on the Quest 3S, the user said her voice "still just sounds robotic". Today's five headset replies were voiced again with the same seeds and speech tokens, and each stage was switched on and off one at a time (`data/voice-quality/`, with the scripts that made it).
+
+**What was measured.** Each test is on her voiced frames: the share that are rough (normalized autocorrelation under 0.8 in 10 ms windows), mean periodicity, pitch spread, and pauses.
+
+| | rough voiced frames | periodicity |
+|---|---|---|
+| raw model (one-shot decode, no speed-up) | 14.4% | 0.917 |
+| + WSOLA 1.2x (one-shot / streamed: the headset) | 17.0% / 16.5% | 0.906 / 0.907 |
+| + mel speed-up 1.2x | 14.4% | 0.917 |
+| human reference recording | 8.4% | 0.951 |
+| the reference resynthesized by the vocoder | 14.8% | 0.917 |
+| the reference + WSOLA 1.2x | 8.5% | 0.951 |
+
+- **WSOLA:** harmless on the clean human recording, but on her vocoded, less periodic speech its splices land worse. It added rough frames in all five replies.
+- **Chunk joins:** MiniCPM leaves 10–30 ms of silence at a chunk's ends. Joined back to back, two sentences were sometimes 20–50 ms apart (two of five replies), where inside one call she pauses 0.15–0.6 s.
+- **Not the cause:**
+  - Streamed decoding (row 27).
+  - Pitch: she varies more than the reference (3.0 vs 2.3 semitones SD; 95–5% range 9.5 vs 7.1).
+  - 20 flow steps instead of 10, guidance 0.5 or 1.0, speech-token temperature 0.5–1.0: none cleaner, and the defaults are about the best.
+  - The LiveKit path on this Mac: a receiver got 0 lost packets, no concealment and 240 samples of jitter-buffer stretch in 97 s. Opus, stereo with in-band FEC, came to ~80 kbps on the wire including RED redundancy.
+- **Not checked:** Wi-Fi to the Quest (the headset's WebRTC stats would show concealment and stretching) and the Quest's speakers. Her voice plays through Unity's built-in panner (no HRTF spatializer).
+
+**What changed.**
+- **Speed-up in the mel domain** (`token2wav.MelPace`): output frame k is input position (k + 0.5) × speed − 0.5, interpolated linearly. That's CosyVoice's own `F.interpolate` speed control, streamed with the same result as all at once. First audio is unchanged, ~110 ms after its tokens.
+- **Sentence pause at chunk joins:** a later chunk waits until the gap is at least `sentence_gap` (0.2 s). Over the five replies her rate goes from 162 to 154 wpm; speech itself stays 1.2×.
+- **Whole ellipses:** Pipecat ends a sentence inside "..." ("just.." then "."), so the halves are joined back together, and a chunk is never released mid-ellipsis.
+
+**Result** on the five replies: rough frames 16.4% → 14.9%, periodicity 0.908 → 0.916, back to the raw model's level. `make voice-smoke`: 0 stalls, 0% word error, voice-to-voice median 1.06 s. The remaining gap to a human voice is the vocoder (HiFT): resynthesizing the human reference through it makes ~75% more voiced frames rough, and her generated speech sits right at that ceiling. Closing it means another model (VoxCPM2 is the listed fallback), which is the user's call.
+
+Source: CosyVoice speed control (mel interpolated in time before HiFT): https://github.com/FunAudioLLM/CosyVoice

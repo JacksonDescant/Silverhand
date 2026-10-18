@@ -37,3 +37,43 @@ def test_cues_after_her_last_word_wait_for_the_end():
     assert flatten(timer.place(samples(500), 500)) == [500]
     assert flatten(timer.place(b"", 500)) == []
     assert [m["name"] for m in timer.rest()] == ["end", "after"]
+
+
+def test_quiet_edge_finds_the_silence_at_either_end():
+    import numpy as np
+
+    from server.voice.speech import quiet_edge
+
+    audio = np.zeros(24000, np.int16)
+    audio[4800:19200] = (8000 * np.sin(np.arange(14400) / 5)).astype(np.int16)  # 0.2 s quiet, 0.6 s voice, 0.2 s quiet
+    assert quiet_edge(audio.tobytes()) == 4800
+    assert quiet_edge(audio.tobytes(), from_end=True) == 4800
+    assert quiet_edge(bytes(4800)) == 2400  # all silence
+
+
+def test_a_later_chunk_waits_until_the_sentences_have_a_pause_between_them():
+    import asyncio
+
+    import numpy as np
+
+    from server.voice import minicpm
+    from server.voice.speech import MiniCPMSpeech
+
+    voiced = (8000 * np.sin(np.arange(12000) / 5)).astype(np.float32) / 32768
+
+    class Voice:  # each chunk: half a second of voice with 10 ms of silence at either end
+        def stream(self, text, heard, said_before, speed):
+            audio = np.concatenate([np.zeros(240, np.float32), voiced, np.zeros(240, np.float32)])
+            yield minicpm.Spoken(audio, len(audio))
+
+    async def chunk(speech, text):
+        return [(len(pcm) // 2, total) async for pcm, total in speech._audio(text, "reply-1")]
+
+    async def go():
+        speech = MiniCPMSpeech(voice=Voice(), heard=lambda: "hi", sentence_gap=0.2)
+        return await chunk(speech, "Hey. You're late."), await chunk(speech, "Or maybe I'm just early.")
+
+    first, second = asyncio.run(go())
+    assert all(total is not None for _, total in first)  # nothing put in before a reply's first chunk
+    pause, total = second[0]
+    assert total is None and pause == 4800 - 240 - 240  # 0.2 s, less the silence both chunks brought
