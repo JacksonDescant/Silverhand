@@ -199,7 +199,9 @@ namespace Silverhand.Editor
         }
 
         /// <summary>The BEAT skeleton's humanoid bones by name. Unity's automatic mapping swaps her thumbs and index
-        /// fingers, and leaves the top spine joint out (its bend would land in her neck).</summary>
+        /// fingers, and leaves the top spine joint out (its bend would land in her neck). Unity calls the pinky the
+        /// little finger (until 2026-10-22 they were mapped as "Pinky", which Unity ignores, so her little fingers
+        /// never moved with the mocap).</summary>
         static HumanDescription MocapBones(HumanDescription description)
         {
             var bones = new Dictionary<string, string>
@@ -216,10 +218,41 @@ namespace Silverhand.Editor
                 bones[$"{side}UpperArm"] = $"{side}Arm";
                 bones[$"{side}LowerArm"] = $"{side}ForeArm";
                 bones[$"{side}Hand"] = $"{side}Hand";
-                foreach (var finger in new[] { "Thumb", "Index", "Middle", "Ring", "Pinky" })
+                foreach (var (finger, beat) in new[] { ("Thumb", "Thumb"), ("Index", "Index"), ("Middle", "Middle"), ("Ring", "Ring"), ("Little", "Pinky") })
                     foreach (var (part, n) in new[] { ("Proximal", 1), ("Intermediate", 2), ("Distal", 3) })
-                        bones[$"{side} {finger} {part}"] = $"{side}Hand{finger}{n}";
+                        bones[$"{side} {finger} {part}"] = $"{side}Hand{beat}{n}";
             }
+            description.human = bones.Select(b => new HumanBone { humanName = b.Key, boneName = b.Value, limit = new HumanLimit { useDefaultValues = true } }).ToArray();
+            return description;
+        }
+
+        /// <summary>The SMPL-X skeleton's humanoid bones by name (SAMP's mocap and the generated-gesture experiment's
+        /// clips, scripts/blender/smplx_clips.py). Its jaw and eyes are left out: her face and gaze are her own.</summary>
+        public static HumanDescription SmplxBones(HumanDescription description)
+        {
+            var bones = new Dictionary<string, string>
+            {
+                ["Hips"] = "pelvis", ["Spine"] = "spine1", ["Chest"] = "spine2", ["UpperChest"] = "spine3", ["Neck"] = "neck", ["Head"] = "head",
+            };
+            foreach (var side in new[] { "Left", "Right" })
+            {
+                var s = side.ToLowerInvariant();
+                bones[$"{side}UpperLeg"] = $"{s}_hip";
+                bones[$"{side}LowerLeg"] = $"{s}_knee";
+                bones[$"{side}Foot"] = $"{s}_ankle";
+                bones[$"{side}Toes"] = $"{s}_foot";
+                bones[$"{side}Shoulder"] = $"{s}_collar";
+                bones[$"{side}UpperArm"] = $"{s}_shoulder";
+                bones[$"{side}LowerArm"] = $"{s}_elbow";
+                bones[$"{side}Hand"] = $"{s}_wrist";
+                foreach (var (finger, smplx) in new[] { ("Thumb", "thumb"), ("Index", "index"), ("Middle", "middle"), ("Ring", "ring"), ("Little", "pinky") })
+                    foreach (var (part, n) in new[] { ("Proximal", 1), ("Intermediate", 2), ("Distal", 3) })
+                        bones[$"{side} {finger} {part}"] = $"{s}_{smplx}{n}";
+            }
+            var valid = HumanTrait.BoneName.ToHashSet();
+            var unknown = bones.Keys.Where(b => !valid.Contains(b)).ToList();
+            if (unknown.Count > 0)
+                throw new InvalidOperationException($"not Unity humanoid bones: {string.Join(", ", unknown)}");
             description.human = bones.Select(b => new HumanBone { humanName = b.Key, boneName = b.Value, limit = new HumanLimit { useDefaultValues = true } }).ToArray();
             return description;
         }

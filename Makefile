@@ -1,4 +1,4 @@
-.PHONY: setup models server chat voice voice-smoke livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -98,6 +98,12 @@ voice-smoke:  ## scripted voice test: recorded user speech in; her replies timed
 
 persona-check:  ## scripted prompts that test for assistant habits and willingness to disagree
 	uv run python -m scripts.persona_check
+
+gesture-spike:  ## generated-gesture experiment (PLAN.md M8b): StreamTalk on her replies -> side-by-side videos in data/gesture-spike
+	models/gesture/.venv/bin/python scripts/gesture_spike.py --device cpu mps
+	blender -b --factory-startup -P scripts/blender/smplx_clips.py -- client-unity/Imports/Mocap/StreamTalk/FBX data/gesture-spike/mps/reply-*.npz
+	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.GestureSpike.ImportAndRender
+	models/gesture/.venv/bin/python scripts/gesture_spike.py --video
 
 bench:  ## p50/p90 latency per pipeline stage
 	uv run python -m server.metrics.bench

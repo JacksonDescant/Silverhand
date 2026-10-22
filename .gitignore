@@ -45,3 +45,6 @@ client-unity/.utmp/
 # Raw downloads for `make quest-animations` (docs/animations.md); the imported copies under Assets/ are committed
 client-unity/Imports/*
 !client-unity/Imports/README.md
+# The generated-gesture experiment's clips (Editor/GestureSpike.cs): not part of her build
+client-unity/Assets/Silverhand/Animations/Spike/
+client-unity/Assets/Silverhand/Animations/Spike.meta

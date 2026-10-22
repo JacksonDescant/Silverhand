@@ -339,6 +339,11 @@ SMPL-X output onto her, and let the user compare it with the BEAT crossfade. Go 
 3 of 5 replies, generates at 0.5× real time or better with the server running, stays under 3 GB, and the hands don't
 jitter. If it goes, it would replace the Stance layer's talking clips; her gestures from `motions.yaml` stay on top.
 
+**2026-10-22 result** (`make gesture-spike`, decisions row 30): StreamTalk runs here unchanged behind a CUDA shim.
+On the GPU it makes 0.24 s of work per second of her voice (CPU: 0.92), holds 3.8 GB, and with it generating
+nonstop her voice-to-voice median stayed at ~1.19 s with no stalls (one first turn slow). Retargeted onto her
+cleanly. **Waiting on the user's verdict** from the side-by-side videos in `data/gesture-spike/`.
+
 ## M9 — Personality fine-tune (optional)
 
 **Tasks**

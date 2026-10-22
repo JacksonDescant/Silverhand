@@ -324,6 +324,37 @@ run here):
 | Text to motion | ARDY (NVIDIA, SIGGRAPH 2026: text plus keyframe and joint constraints), FloodDiffusion, DART | ARDY has a Mac port: 4 s of motion in 1.9–3.6 s on an *idle* M5 Max, 15 GB text encoder (precomputable for a fixed list), no fingers, foot skating per its model card. FloodDiffusion needs a flash-attention patch, outputs positions only, drifts when idle. |
 | Sitting on real furniture | DIMOS, TRUMANS, LINGO, DART's scene mode | Need voxel or SDF scenes, run offline, CUDA research code. A bad interaction with the room is worse than none (design lessons). |
 
+**The experiment, same day** (`make gesture-spike`, `scripts/gesture_spike.py`; the user chose to use the SMPL-X
+model copy hosted at Hugging Face `H-Liu1997/emage_evaltools`, under the SMPL-X non-commercial terms, because the
+official site's sign-up wasn't working for them). StreamTalk, all-speaker checkpoint, as BEAT2's Sophie (speaker 7),
+on her five `make voice-smoke` replies (3.8–16.4 s each):
+
+| | CPU | GPU (MPS) |
+|---|---|---|
+| Generation, seconds per second of her voice (median) | 0.92 (31–33 fps) | **0.24** (105–129 fps; the first reply 0.28 while kernels compile) |
+| Memory | 7.5 GB peak RSS | 3.8 GB held on the GPU while generating, 5.8 GB peak RSS at start-up |
+
+- It ran with no change to StreamTalk's code: a shim sends its `.cuda()` calls to the CPU or MPS (float32 on MPS,
+  autocast off). Two of its costs were avoidable and are avoided here: it rebuilt its index of Sophie's 154k poses on
+  every run (14 GB on the CPU, 17–20 GB on the GPU), now built once and cached; and its retrieval compared each
+  2-second window with every pose at once (a ~3 GB tensor), now in chunks, with the same result.
+- **Contention** (`make voice-smoke`, recorded real voice, brain loaded): alone, voice-to-voice median 1,173 ms, max
+  1,401 ms, no stalls. With StreamTalk generating on the GPU nonstop (about half the time busy, a worst case),
+  median 1,189 ms, no stalls, but the first turn took 2,727 ms (one run: it may have met the generator loading).
+  StreamTalk held 104–119 fps under that load.
+- **Retargeting**: StreamTalk's SMPL-X rotations go straight onto SAMP's SMPL-X armature (identity rest frames), which
+  Unity maps as Humanoid (`BodyAnimation.SmplxBones`) and retargets onto her. Clean in the rendered frames: no
+  twisted wrists or fingers.
+- **For the user to judge**: `data/gesture-spike/ab-reply-0.mp4` … `ab-reply-4.mp4`, her voice with the generated
+  motion (left) beside what she does now (BEAT talk clips crossfaded, right); no face or gaze on either.
+- Not run: GestureLSM. Its custom-audio path needs the Montreal Forced Aligner (conda), fastText vectors and a face
+  checkpoint that isn't in its Hugging Face repo, and its current configs are trained on one speaker (Scott).
+- Live, the open questions would be: generating per voice chunk as MiniCPM makes it (StreamTalk works in 2-second
+  windows, so motion would trail her first words unless the chunk's audio is ready ahead of playback), streaming the
+  pose to the headset in step with the audio, and the first-turn slowdown.
+- Found on the way: her BEAT clips mapped her little fingers as "Pinky", a name Unity's humanoid doesn't have, so
+  they never moved with the mocap. Now "Little".
+
 Sources: HandProxy (above); StreamTalk https://github.com/Xiangyue-Zhang/StreamTalk; GestureLSM
 https://github.com/andypinxinliu/GestureLSM; EMAGE https://github.com/PantoMatrix/PantoMatrix; SARAH
 https://arxiv.org/abs/2602.18432; ARDY https://github.com/nv-tlabs/ardy and its Mac port

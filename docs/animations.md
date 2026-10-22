@@ -91,6 +91,9 @@ picked gestures as one of the most unnatural parts of her (2026-10-17). Now:
   point is a *left*-arm clip, so on the right-arm layer it never showed (found 2026-10-22); its state now plays
   mirrored. A point's hand is aimed along the line to its target by IK, and she looks where she points or waves.
 
+Her BEAT clips' little fingers were mapped as "Pinky", which isn't a Unity humanoid bone, so they never moved
+with the mocap; since 2026-10-22 they're mapped as "Little" (`BodyAnimation.MocapBones`).
+
 All of them are listed, with their phases, in `protocol/motions.yaml` (her motion vocabulary; protocol/README.md
 "Motions"): a preparation up to the stroke, an optional hold, a retraction. The server sends a gesture its
 preparation early so the stroke lands on her word, and the headset stretches or squeezes the preparation to fit.
