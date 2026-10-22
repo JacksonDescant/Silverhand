@@ -24,6 +24,8 @@ def test_empty_persona_still_gets_standing_rules(tmp_path):
 def test_real_persona_loads():
     prefix = load_stable_prefix(repo_path(load_config()["persona"]["character_file"]))
     assert "<!--" not in prefix and "[laugh]" in prefix
+    assert "NAME is shrug, nod, shake_head, wave, or point. To wave or point at something" in prefix  # motions.yaml
+    assert "{" not in prefix
 
 
 def test_system_prefix_is_byte_identical_across_turns(tmp_path):

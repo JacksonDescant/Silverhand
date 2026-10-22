@@ -232,6 +232,11 @@ This is the riskiest integration in the project, and the user is new to Unity, s
 > avatar** (stock preset first; MetaPerson Creator then Rocketbox are fallbacks at a Quest perf gate,
 > `docs/avatar-pipeline.md`), and she moves **on her own** as well as on brain tags (a CPU `BodyDirector` on the Mac,
 > a first slice of M7). Decisions row 22.
+>
+> **2026-10-22:** her gestures come from a phase-annotated motion vocabulary (`protocol/motions.yaml`, after HandProxy
+> and BML): her brain picks them, a point or a wave can aim at something in the room, strokes land on her words, and
+> she lets go when she's cut off. Decisions row 30. Next for the body: the generated-gesture experiment (M8b), then
+> sitting rebuilt on SAMP mocap with her hips matched to the real seat (behind the furniture gate above).
 
 **Tasks**
 1. Build the connection on the transport chosen in M4.5 (`docs/transport-spike.md`). Don't start M5 until M4.5 passes.
@@ -323,6 +328,16 @@ Mixamo clips (`docs/animations.md`), and the AI decides what and when (decisions
 **Re-evaluate when** one runs on Apple Silicon (MPS or MLX, no CUDA-only kernels) fast enough to stream, inside the
 memory budget. Start with the expressive upper-body layer; walking and sitting stay on clips, because they must
 land on the real floor and couch. The protocol already carries free-form gesture names.
+
+**2026-10-22 review** (decisions row 30): nothing released runs her whole body here. LiveGesture has no code. The
+plausible piece is speech-driven gesture for her talking body: [StreamTalk](https://github.com/Xiangyue-Zhang/StreamTalk)
+(ECCV 2026, MIT, 71M, streaming, with hands) and [GestureLSM](https://github.com/andypinxinliu/GestureLSM) (ICCV 2025,
+MIT), both trained on BEAT2, which includes Sophie. No listening model is released (SARAH is paper-only). Text to
+motion ([ARDY](https://github.com/nv-tlabs/ardy) has a Mac port) needs a 15 GB encoder and isn't real time on a busy
+GPU. **Experiment, offline:** run both on her replies from `make voice-smoke` (CPU first, then MPS), retarget the
+SMPL-X output onto her, and let the user compare it with the BEAT crossfade. Go if it looks more natural on at least
+3 of 5 replies, generates at 0.5× real time or better with the server running, stays under 3 GB, and the hands don't
+jitter. If it goes, it would replace the Stance layer's talking clips; her gestures from `motions.yaml` stay on top.
 
 ## M9 — Personality fine-tune (optional)
 

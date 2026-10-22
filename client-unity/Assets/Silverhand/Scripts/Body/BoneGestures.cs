@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Silverhand.Protocol;
 using UnityEngine;
 
 namespace Silverhand.Body
@@ -10,21 +11,41 @@ namespace Silverhand.Body
     /// head, chest and shoulders after the Animator and gaze IK have run, with the size and speed varied every time,
     /// so the conversation mocap underneath keeps moving. Listening nods from the Mac's director are smaller than
     /// the ones she chooses herself.
+    /// Each one is timed by its phases in protocol/motions.yaml (Motions.g.cs): a preparation up to the stroke,
+    /// stretched or squeezed so the stroke lands on her word (the intent's lead), the stroke held if asked, and a
+    /// retraction back to rest. RetractAll lets every gesture go at once, smoothly, when she's cut off.
     /// </summary>
     [RequireComponent(typeof(Animator))]
     public class BoneGestures : MonoBehaviour
     {
-        public static readonly HashSet<string> Names = new() { "nod", "shake_head", "shrug", "laugh", "chuckle", "sigh" };
-
         class Active
         {
             public string Kind;
             public float Start, Duration, Size, Count;
+            public float Peak;  // where in the gesture's curve (0..1) the stroke is
+            public float Prep, Hold, Retract;  // seconds: to the stroke, held there, back to rest
+            public float FadeFrom = -1f, FadeSecs;  // letting go early (RetractAll)
+
+            public float Length => Prep + Hold + Retract;
+
+            /// <summary>How far through its curve the gesture is at <paramref name="age"/> seconds in.</summary>
+            public float CurveAt(float age)
+            {
+                if (age < Prep)
+                    return Peak * age / Prep;
+                if (age < Prep + Hold)
+                    return Peak;
+                return Peak + (1f - Peak) * Mathf.Clamp01((age - Prep - Hold) / Retract);
+            }
+
+            public float Weight(float now) =>
+                FadeFrom < 0f ? 1f : 1f - Mathf.SmoothStep(0f, 1f, (now - FadeFrom) / FadeSecs);
         }
 
         Animator _anim;
         Transform _neck, _head, _chest, _leftShoulder, _rightShoulder, _leftEye, _rightEye;
         readonly List<Active> _active = new();
+        float _weight = 1f;  // the gesture being applied, as far as it hasn't been let go
 
         void Awake() => FindBones();
 
@@ -42,49 +63,75 @@ namespace Silverhand.Body
             _rightEye = _anim.GetBoneTransform(HumanBodyBones.RightEye);
         }
 
-        /// <summary>Starts the gesture if it's one of <see cref="Names"/>; false if it isn't (a clip's job).</summary>
-        public bool Play(string name, bool subtle)
+        /// <summary>Starts the gesture if it's a bone motion; false if it isn't (a clip's job). Its stroke lands
+        /// <paramref name="lead"/> seconds from now (0: at its own pace) and is held <paramref name="hold"/> seconds.</summary>
+        public bool Play(string name, bool subtle, float lead = 0f, float hold = 0f)
         {
             FindBones();
-            if (name == null || !Names.Contains(name) || _head == null)
+            if (!IsBoneMotion(name) || _head == null)
                 return false;
             _active.RemoveAll(a => a.Kind == name);
-            _active.Add(Make(name, subtle, true));
+            _active.Add(Make(name, subtle, true, lead, hold));
             return true;
         }
 
-        /// <summary>Poses her bones as the gesture would be <paramref name="t"/> (0..1) of the way through, at its usual
-        /// size: for still checks in the Editor (PoseCheck.Gestures), on top of whatever pose she's in.</summary>
+        public static bool IsBoneMotion(string name) =>
+            name != null && Motions.All.TryGetValue(name, out var motion) && motion.Source == MotionSource.Bone;
+
+        /// <summary>Lets every gesture go, easing back to rest over <paramref name="seconds"/>: she's been cut off.</summary>
+        public void RetractAll(float seconds)
+        {
+            foreach (var gesture in _active)
+                if (gesture.FadeFrom < 0f)
+                {
+                    gesture.FadeFrom = Time.time;
+                    gesture.FadeSecs = seconds;
+                }
+        }
+
+        /// <summary>Poses her bones as the gesture would be <paramref name="t"/> (0..1) of the way through its curve, at
+        /// its usual size: for still checks in the Editor (PoseCheck.Gestures), on top of whatever pose she's in.</summary>
         public void PoseAt(string name, float t)
         {
             FindBones();
             var gesture = Make(name, false, false);
-            Apply(gesture, t * gesture.Duration);
+            _weight = 1f;
+            Apply(gesture, t, t * gesture.Duration);
         }
 
-        static Active Make(string name, bool subtle, bool varied)
+        /// <summary>Where the stroke is in the gesture's curve (0..1), at its usual pace: what PoseAt shows as its peak.</summary>
+        public static float StrokeAt(string name) => Make(name, false, false).Peak;
+
+        static Active Make(string name, bool subtle, bool varied, float lead = 0f, float hold = 0f)
         {
+            var motion = Motions.All[name];
             var scale = (subtle ? 0.55f : 1f) * (varied ? Random.Range(0.8f, 1.2f) : 1f);
             var pace = varied ? Random.Range(0.85f, 1.15f) : 1f;
             var gesture = name switch
             {
-                // degrees at the peak, seconds, and how many nods or turns
+                // degrees at the peak (or a share of the usual size), and how many nods or turns
                 "nod" => new Active { Size = 9f, Count = subtle || !varied || Random.value < 0.6f ? 1 : 2 },
                 "shake_head" => new Active { Size = 10f, Count = !varied || Random.value < 0.5f ? 2 : 3 },
-                "shrug" => new Active { Size = 12f, Duration = 0.9f },
-                "laugh" => new Active { Size = 1f, Duration = 1.5f },
-                "chuckle" => new Active { Size = 0.5f, Duration = 0.8f },
-                _ => new Active { Size = 1f, Duration = 1.9f },  // sigh
+                "shrug" => new Active { Size = 12f },
+                "chuckle" => new Active { Size = 0.5f },
+                _ => new Active { Size = 1f },  // laugh, sigh, gasp
             };
             gesture.Kind = name;
             gesture.Start = Time.time;
             gesture.Size *= scale;
+            // The manifest times one nod and two turns of a head shake; another nod repeats the whole of one, another
+            // turn adds 0.36 s.
             gesture.Duration = name switch
             {
-                "nod" => 0.42f * gesture.Count,
-                "shake_head" => 0.36f * gesture.Count + 0.2f,
-                _ => gesture.Duration,
+                "nod" => (motion.Prep + motion.Retract) * gesture.Count,
+                "shake_head" => motion.Prep + motion.Retract + 0.36f * (gesture.Count - 2),
+                _ => motion.Prep + motion.Retract,
             } * pace;
+            var prep = motion.Prep * pace;
+            gesture.Peak = prep / gesture.Duration;
+            gesture.Prep = lead > 0f ? Mathf.Clamp(lead, 0.5f * prep, 2f * prep) : prep;
+            gesture.Hold = hold;
+            gesture.Retract = gesture.Duration - prep;
             return gesture;
         }
 
@@ -92,22 +139,26 @@ namespace Silverhand.Body
         {
             for (var i = _active.Count - 1; i >= 0; i--)
             {
-                var age = Time.time - _active[i].Start;
-                if (age >= _active[i].Duration)
+                var g = _active[i];
+                var age = Time.time - g.Start;
+                _weight = g.Weight(Time.time);
+                if (age >= g.Length || _weight <= 0f)
                     _active.RemoveAt(i);
                 else
-                    Apply(_active[i], age);
+                    Apply(g, g.CurveAt(age), age);
             }
+            _weight = 1f;
         }
 
-        void Apply(Active g, float age)
+        /// <summary>Poses the gesture <paramref name="t"/> (0..1) of the way through its curve; <paramref name="age"/>
+        /// is seconds since it started, for what runs on the clock (a laugh's bounce).</summary>
+        void Apply(Active g, float t, float age)
         {
             // Her own axes, from her eyes: right runs from her left eye to her right, so a nod pitches about the line
             // through her eyes wherever her gaze has turned her head.
             var right = _leftEye != null && _rightEye != null ? (_rightEye.position - _leftEye.position).normalized : transform.right;
             var up = Vector3.up;
             var forward = Vector3.Cross(right, up).normalized;
-            var t = age / g.Duration;
             switch (g.Kind)
             {
                 case "nod":  // down and back, once or twice
@@ -144,6 +195,13 @@ namespace Silverhand.Body
                     Turn(_chest, right, -2f * g.Size * inhale + 3f * g.Size * exhale);
                     Turn(_head, right, 4f * g.Size * exhale);
                     break;
+                case "gasp":  // a quick breath in: shoulders and chest up, head back a little, then let go
+                    var gasp = Envelope(t, 0.2f, 0.45f);
+                    Lift(_leftShoulder, 5f * g.Size * gasp);
+                    Lift(_rightShoulder, 5f * g.Size * gasp);
+                    Turn(_chest, right, -2.5f * g.Size * gasp);
+                    Turn(_head, right, -3f * g.Size * gasp);
+                    break;
             }
         }
 
@@ -152,8 +210,9 @@ namespace Silverhand.Body
         static float Envelope(float t, float rise, float fall) =>
             Mathf.SmoothStep(0f, 1f, t / rise) * (1f - Mathf.SmoothStep(0f, 1f, (t - fall) / (1f - fall)));
 
-        static void Turn(Transform bone, Vector3 axis, float degrees)
+        void Turn(Transform bone, Vector3 axis, float degrees)
         {
+            degrees *= _weight;
             if (bone != null && degrees != 0f)
                 bone.rotation = Quaternion.AngleAxis(degrees, axis) * bone.rotation;
         }

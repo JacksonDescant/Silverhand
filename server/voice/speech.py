@@ -68,29 +68,43 @@ class CueTimer:
     """Places a chunk's body cues in its audio as the audio streams out.
 
     `start` is where the chunk begins in the reply's text and `length` how long its text is. Each cue goes at its
-    share of the text, as a share of the chunk's audio. A cue before the chunk (it arrived late) goes first; one
-    past its end goes last.
+    share of the text, as a share of the chunk's audio. A cue with a lead (a gesture's preparation) goes that many
+    seconds earlier, as far back as the chunk's start, and carries the lead it got as "lead", so the headset can
+    land the stroke on the word. A cue before the chunk (it arrived late) goes first; one past its end goes last.
     """
 
-    def __init__(self, start: int, length: int, cues: list[SpeechCueFrame]):
+    def __init__(self, start: int, length: int, cues: list[SpeechCueFrame], sample_rate: int = minicpm.SAMPLE_RATE):
         def share(cue: SpeechCueFrame) -> float:
             return min(max((cue.offset - start) / length, 0.0), 1.0) if length else 1.0
 
-        self._waiting = sorted(((share(cue), cue.message) for cue in cues), key=lambda c: c[0])
+        self._rate = sample_rate
+        # (share of the chunk, lead in samples, message), soonest first
+        self._waiting = sorted(((share(cue), round(cue.lead * sample_rate), cue.message) for cue in cues),
+                               key=lambda c: c[0])
         self._played = 0  # samples of the chunk's audio already placed
 
     def place(self, pcm: bytes, total: int) -> list[bytes | dict]:
         """The next 16-bit audio, split where cues fall in it, with their messages in between. `total` is the
         chunk's whole length in samples, as best known now."""
+
+        def due(cue) -> int:  # where it goes in the chunk: its word, less its lead
+            return round(cue[0] * total) - cue[1]
+
         samples = len(pcm) // 2
         parts: list[bytes | dict] = []
         cut = 0
-        while self._waiting and round(self._waiting[0][0] * total) < self._played + samples:
-            at = max(round(self._waiting[0][0] * total) - self._played, 0)
+        self._waiting.sort(key=due)  # a better length estimate can reorder cues with different leads
+        while self._waiting and due(self._waiting[0]) < self._played + samples:
+            cue = self._waiting.pop(0)
+            at = max(due(cue) - self._played, 0)
             if at > cut:
                 parts.append(pcm[cut * 2 : at * 2])
                 cut = at
-            parts.append(self._waiting.pop(0)[1])
+            message = cue[2]
+            if cue[1]:
+                got = max(round(cue[0] * total) - self._played - cut, 0)
+                message = {**message, "lead": round(got / self._rate, 3)}
+            parts.append(message)
         if cut < samples:
             parts.append(pcm[cut * 2 :])
         self._played += samples
@@ -98,7 +112,7 @@ class CueTimer:
 
     def rest(self) -> list[dict]:
         """Cues the audio didn't reach: those after her last word."""
-        rest, self._waiting = [message for _, message in self._waiting], []
+        rest, self._waiting = [message for _, _, message in self._waiting], []
         return rest
 
 

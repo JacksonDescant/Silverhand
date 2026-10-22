@@ -116,11 +116,13 @@ namespace Silverhand.Protocol
         [JsonProperty("layer")] public string Layer;
         [JsonProperty("action")] public string Action;
         [JsonProperty("target")] public Target Target;
-        /// <summary>gesture name: shrug, nod, shake_head, wave, point…</summary>
+        /// <summary>gesture name, from protocol/motions.yaml: shrug, nod, point…</summary>
         [JsonProperty("name")] public string Name = "";
         [JsonProperty("speed")] public string Speed = "normal";
-        /// <summary>seconds before a gaze or gesture lets go; 0 = until replaced</summary>
+        /// <summary>gaze: seconds before it lets go, 0 = until replaced; gesture: seconds its stroke is held, 0 = not held</summary>
         [JsonProperty("duration")] public float Duration = 0.0f;
+        /// <summary>gesture: seconds from now until its stroke should land on her word; 0 = no word to land on, play at its own pace</summary>
+        [JsonProperty("lead")] public float Lead = 0.0f;
         [JsonProperty("source")] public string Source;
     }
 

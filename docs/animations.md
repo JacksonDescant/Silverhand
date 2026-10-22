@@ -83,11 +83,21 @@ Sitting still uses Mixamo (`sitting_idle`, `talking_2`); BEAT has no seated reco
 
 Mixamo's nod, head-shake, shrug and laugh clips took over her whole upper body with one canned take, and the user
 picked gestures as one of the most unnatural parts of her (2026-10-17). Now:
-- **BoneGestures** (`Scripts/Body/BoneGestures.cs`): nod, shake_head, shrug, laugh, chuckle and sigh are a few
-  degrees added to her neck, head, chest and shoulders after the Animator and gaze have run. Their size and pace
+- **BoneGestures** (`Scripts/Body/BoneGestures.cs`): nod, shake_head, shrug, laugh, chuckle, sigh and gasp are a
+  few degrees added to her neck, head, chest and shoulders after the Animator and gaze have run. Their size and pace
   vary every time, so the conversation mocap underneath keeps going. The director's listening nods are about half
   the size of the nods she chooses.
-- **Wave and point** stay Mixamo clips, on a right-arm mask: the rest of her keeps the mocap and her gaze.
+- **Wave and point** stay Mixamo clips, on a right-arm mask: the rest of her keeps the mocap and her gaze. Mixamo's
+  point is a *left*-arm clip, so on the right-arm layer it never showed (found 2026-10-22); its state now plays
+  mirrored. A point's hand is aimed along the line to its target by IK, and she looks where she points or waves.
+
+All of them are listed, with their phases, in `protocol/motions.yaml` (her motion vocabulary; protocol/README.md
+"Motions"): a preparation up to the stroke, an optional hold, a retraction. The server sends a gesture its
+preparation early so the stroke lands on her word, and the headset stretches or squeezes the preparation to fit.
+Cut off mid-sentence, she lets every gesture go in 0.2 s. A clip motion's `clip_start`, `stroke_at`, `stroke_end`
+and `clip_end` were measured from the right hand's height and reach in the clip (Blender, headless); a bone motion's
+`prep` and `retract` match the peaks of its curve in `BoneGestures.Apply`. `make quest-gestures` renders every bone
+gesture at its stroke.
 
 ## Her face: recorded with her body (BEAT)
 

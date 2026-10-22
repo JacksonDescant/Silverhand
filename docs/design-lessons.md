@@ -50,6 +50,17 @@ of 5 trials.
 
 **Size matters in a shared room (2026-10-17).** At 1.78 m she was "too tall". She's now 1.65 m.
 
+**The AI should direct her body, not animate it (2026-10-22).** The user wanted the AI to make her movement.
+HandProxy (IMWUT 2025) shows the workable split: a language model picks *what* and *at what* from a small vocabulary,
+and recorded motion annotated with its phases does the moving. Her brain now chooses gestures and their targets
+("point at the window"), the stroke is timed to land on her word rather than start on it, and when she's cut off
+every gesture lets go at once, the way a person yields the floor. Generated motion can't yet do this here: nothing
+released listens, grounds itself in a real room, and reacts within a few hundred milliseconds on a Mac whose GPU
+is already busy. Her point had never actually shown (a left-arm clip on a right-arm layer). Untested in the
+headset.
+*Lesson (provisional):* a gesture's meaning is in its timing and its target. Who decides it (her, not the user) is
+what makes it hers.
+
 ## Visual fidelity
 
 **More detail doesn't buy presence on its own (2026-10-17).** On the Quest, her MetaHuman lost detail

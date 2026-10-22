@@ -37,6 +37,11 @@ def test_chunking_never_changes_the_result(size):
     assert merged(stream(chunks)) == merged(stream([REPLY]))
 
 
+def test_spaces_by_a_colon_dont_become_part_of_a_name():
+    assert parse_all("Over there <gesture = Point : Window_1 >.")[1] == [Body("gesture", "point:window_1")]
+    assert parse_all("<move=sit_on: couch_1>")[1] == [Body("move", "sit_on:couch_1")]
+
+
 def test_tag_split_across_chunks_is_buffered():
     assert merged(stream(["that's funny [la", "ugh] yeah"])) == [Text("that's funny "), Vocal("laugh"), Text("yeah")]
 

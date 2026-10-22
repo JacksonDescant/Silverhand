@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using UnityEditor;
 using Silverhand.Body;
+using Silverhand.Protocol;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
@@ -205,9 +206,9 @@ namespace Silverhand.Editor
         }
 
         /// <summary>
-        /// Her bone-level gestures (BoneGestures) at their peaks, front and side, over her calm standing pose
-        /// (`make quest-gestures`): neutral, nod, head shake both ways, shrug, laugh, and a sigh breathing in and
-        /// letting go. Writes client-unity/Imports/Checks/gestures.png.
+        /// Her bone-level gestures (BoneGestures, protocol/motions.yaml) at their strokes, front and side, over her calm
+        /// standing pose (`make quest-gestures`): neutral, then each one at the moment it lands on her word, plus a head
+        /// shake's other way and a sigh letting go. Writes client-unity/Imports/Checks/gestures.png.
         /// </summary>
         [MenuItem("Silverhand/Render Gesture Check")]
         public static void Gestures()
@@ -222,12 +223,16 @@ namespace Silverhand.Editor
             var gestures = her.GetComponent<BoneGestures>() ?? her.AddComponent<BoneGestures>();
             var stand = AssetDatabase.LoadAllAssetsAtPath($"{BodyAnimation.MocapDir}/calm_00.fbx").OfType<AnimationClip>()
                 .First(c => !c.name.StartsWith("__preview__"));
-            var rows = new (string label, string gesture, float t)[]
+            var rows = new List<(string label, string gesture, float t)> { ("neutral", null, 0f) };
+            foreach (var motion in Motions.All.Values.Where(m => m.Source == MotionSource.Bone))
             {
-                ("neutral", null, 0f), ("nod", "nod", 0.5f), ("shake, one way", "shake_head", 0.125f),
-                ("shake, the other", "shake_head", 0.375f), ("shrug", "shrug", 0.45f), ("laugh", "laugh", 0.37f),
-                ("sigh, in", "sigh", 0.38f), ("sigh, out", "sigh", 0.65f),
-            };
+                var stroke = BoneGestures.StrokeAt(motion.Name);
+                rows.Add((motion.Name.Replace('_', ' '), motion.Name, stroke));
+                if (motion.Name == "shake_head")
+                    rows.Add(("shake, the other way", motion.Name, stroke + 0.25f));
+                if (motion.Name == "sigh")
+                    rows.Add(("sigh, out", motion.Name, 0.65f));
+            }
             stand.SampleAnimation(her, 0f);
             var head = animator.GetBoneTransform(HumanBodyBones.Head).position;
             var centre = head + Vector3.down * 0.12f;
@@ -246,9 +251,9 @@ namespace Silverhand.Editor
             var target = new RenderTexture(TileWidth, TileHeight, 24) { antiAliasing = 4 };
             camera.targetTexture = target;
             var views = new[] { Vector3.forward, Vector3.right };
-            var sheet = new Texture2D(TileWidth * views.Length * 2, TileHeight * ((rows.Length + 1) / 2), TextureFormat.RGB24, false);
+            var sheet = new Texture2D(TileWidth * views.Length * 2, TileHeight * ((rows.Count + 1) / 2), TextureFormat.RGB24, false);
             var shot = new Texture2D(TileWidth, TileHeight, TextureFormat.RGB24, false);
-            for (var r = 0; r < rows.Length; r++)
+            for (var r = 0; r < rows.Count; r++)
             {
                 stand.SampleAnimation(her, 0f);
                 var headBone = animator.GetBoneTransform(HumanBodyBones.Head);

@@ -16,8 +16,11 @@ namespace Silverhand.Body
     /// - locomotion: walk on the room's NavMesh (MRUK SceneNavigation), sit on a couch seat, lean on a wall or
     ///   table, stand up, turn;
     /// - gaze: head and eyes on the user by default (humanoid IK); glances at anchors or points for a while;
-    /// - gesture: nods, head shakes, shrugs, laughs and sighs done on her bones (BoneGestures); a wave or a point is an
-    ///   arm clip. Either plays over whatever else she's doing.
+    /// - gesture: her motion vocabulary (protocol/motions.yaml): nods, head shakes, shrugs, laughs and sighs done on her
+    ///   bones (BoneGestures); a wave or a point is a right-arm clip, played by its phases (sped up so its stroke lands
+    ///   on her word, held a moment if asked). A point aims her hand along the line to its target by IK, and she looks
+    ///   where she points or waves. Either plays over whatever else she's doing. Cut off, she lets go of all of them
+    ///   at once.
     /// Between intents: she turns to face the user when they've moved round her. Standing, her body is real
     /// conversation mocap (the Stance layer): calm clips while she listens or idles, talking clips while her
     /// voice is playing, crossfaded one into the next. Without the mocap she shifts her weight now and then and
@@ -28,13 +31,6 @@ namespace Silverhand.Body
     [RequireComponent(typeof(Animator), typeof(NavMeshAgent))]
     public class HumanoidBody : MonoBehaviour
     {
-        /// <summary>Gesture names from her tags -> the clip that shows them (Editor/BodyAnimation.cs uses this too). The
-        /// rest (nod, shake_head, shrug, laugh, chuckle, sigh) are BoneGestures.</summary>
-        public static readonly Dictionary<string, string> GestureClips = new()
-        {
-            ["wave"] = "wave", ["point"] = "point",
-        };
-
         [SerializeField] SilverhandConnection connection;
         [SerializeField] RoomReporter room;
         [SerializeField] SceneNavigation navigation;
@@ -61,7 +57,7 @@ namespace Silverhand.Body
             SittingId = Animator.StringToHash("Sitting"), LeaningId = Animator.StringToHash("Leaning"),
             TalkVariantId = Animator.StringToHash("TalkVariant"), FidgetId = Animator.StringToHash("Fidget"),
             FidgetIndexId = Animator.StringToHash("FidgetIndex"), TurnLeftId = Animator.StringToHash("TurnLeft"),
-            TurnRightId = Animator.StringToHash("TurnRight");
+            TurnRightId = Animator.StringToHash("TurnRight"), GestureSpeedId = Animator.StringToHash("GestureSpeed");
 
         Animator _anim;
         NavMeshAgent _agent;
@@ -90,7 +86,17 @@ namespace Silverhand.Body
         Vector3 _gazePoint;
         Vector3 _gazeVelocity;
         Intent _gaze;
-        float _gazeUntil;
+        float _gazeUntil, _brainGazeSince;
+        bool _gazeOnUser = true;
+
+        int _gestureLayer = -1;
+        MotionSpec _clip;  // the arm clip playing on the Gestures layer
+        float _clipSince, _clipHold, _clipHeldSince = -1f, _clipPhase;
+        Target _gestureLook, _aim;  // where a gesture is directed: she looks there; a point aims her hand there
+        float _gestureLookSince, _gestureLookUntil;
+        Vector3 _aimPoint;
+        float _aimWeight, _armLength;
+        float _hushUntil;  // just cut off: what's left of her voice in the buffer doesn't count as talking
 
         float _speakingSince = -1f;
         Transform _userObstacle;
@@ -107,6 +113,12 @@ namespace Silverhand.Body
             _talkingLayer = _anim.GetLayerIndex("Talking");
             _stanceLayer = _anim.GetLayerIndex("Stance");
             _armsLayer = _anim.GetLayerIndex("QuietArms");
+            _gestureLayer = _anim.GetLayerIndex("Gestures");
+            var upper = _anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+            var lower = _anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
+            var hand = _anim.GetBoneTransform(HumanBodyBones.RightHand);
+            if (upper != null && lower != null && hand != null)
+                _armLength = Vector3.Distance(upper.position, lower.position) + Vector3.Distance(lower.position, hand.position);
             if (_stanceLayer >= 0)
             {
                 StanceClips("calm", _calmClips);
@@ -172,10 +184,12 @@ namespace Silverhand.Body
             switch (message)
             {
                 case Intent { Layer: IntentLayer.Gesture } gesture:
-                    Gesture(gesture.Name, subtle: gesture.Source == IntentSource.Director);
+                    Gesture(gesture);
                     break;
                 case Intent { Layer: IntentLayer.Gaze } gaze:
                     _gaze = gaze;
+                    if (gaze.Source == IntentSource.Brain)
+                        _brainGazeSince = Time.time;
                     _gazeUntil = gaze.Duration > 0f ? Time.time + gaze.Duration : float.MaxValue;
                     break;
                 case Intent intent:
@@ -191,16 +205,103 @@ namespace Silverhand.Body
                     break;
                 case SpeakingState state:
                     _speakingSince = state.State == SpeakingStateState.Started ? Time.realtimeSinceStartup : -1f;
+                    if (state.State == SpeakingStateState.Interrupted)
+                        CutOff();
                     break;
             }
         }
 
-        void Gesture(string name, bool subtle)
+        // Gestures
+
+        void Gesture(Intent intent)
         {
-            if (_bones != null && _bones.Play(name, subtle))
+            if (intent.Name == null || !Motions.All.TryGetValue(intent.Name, out var motion))
                 return;
-            if (name != null && GestureClips.TryGetValue(name, out var clip))
-                _anim.SetTrigger("G_" + clip);
+            var subtle = intent.Source == IntentSource.Director;
+            if (motion.Source == MotionSource.Bone)
+            {
+                if (_bones == null || !_bones.Play(intent.Name, subtle, intent.Lead, intent.Duration))
+                    return;
+            }
+            else if (!PlayClip(motion, intent.Lead, intent.Duration))
+            {
+                return;
+            }
+            if (intent.Target == null)
+                return;
+            // People look where they point or wave, from the start of the gesture until it's done.
+            var prep = intent.Lead > 0f ? intent.Lead : motion.Prep;
+            var stroke = (motion.StrokeEnd - motion.StrokeAt) * motion.Length;
+            _gestureLook = intent.Target;
+            _gestureLookSince = Time.time;
+            _gestureLookUntil = Time.time + prep + stroke + intent.Duration + 0.3f;
+            _aim = motion.Contact != null ? intent.Target : null;
+        }
+
+        /// <summary>Starts an arm clip at its preparation, sped up (or slowed) so the stroke comes
+        /// <paramref name="lead"/> seconds from now; ClipGesture plays the rest at its own pace.</summary>
+        bool PlayClip(MotionSpec motion, float lead, float hold)
+        {
+            if (_gestureLayer < 0)
+                return false;
+            _clip = motion;
+            _clipSince = Time.time;
+            _clipHold = hold;
+            _clipHeldSince = -1f;
+            _aim = null;
+            _anim.SetFloat(GestureSpeedId, lead > 0f ? Mathf.Clamp(motion.Prep / lead, 0.6f, 2f) : 1f);
+            _anim.CrossFadeInFixedTime(motion.Name, 0.2f, _gestureLayer, motion.ClipStart * motion.Length);
+            return true;
+        }
+
+        /// <summary>The arm clip's phases: its preparation at the speed PlayClip set, the stroke and retraction at
+        /// their own pace, the stroke's end held if asked. Its exit transition (Editor/BodyAnimation.cs) takes it back
+        /// to Empty at clip_end.</summary>
+        void ClipGesture()
+        {
+            _clipPhase = 0f;
+            if (_clip == null || Time.time - _clipSince < 0.1f)  // the crossfade hasn't begun yet
+                return;
+            var into = _anim.IsInTransition(_gestureLayer) ? _anim.GetNextAnimatorStateInfo(_gestureLayer)
+                : _anim.GetCurrentAnimatorStateInfo(_gestureLayer);
+            if (!into.IsName(_clip.Name))  // done, or replaced
+            {
+                _clip = null;
+                _aim = null;
+                _anim.SetFloat(GestureSpeedId, 1f);
+                return;
+            }
+            var t = into.normalizedTime;
+            if (_clipHold > 0f && _clipHeldSince < 0f && t >= _clip.StrokeEnd)
+            {
+                _clipHeldSince = Time.time;
+                _anim.SetFloat(GestureSpeedId, 0f);
+            }
+            else if (_clipHeldSince >= 0f ? Time.time - _clipHeldSince >= _clipHold : t >= _clip.StrokeAt)
+            {
+                _anim.SetFloat(GestureSpeedId, 1f);
+            }
+            _clipPhase = t < _clip.StrokeAt ? Mathf.SmoothStep(0f, 1f, (t - _clip.ClipStart) / (_clip.StrokeAt - _clip.ClipStart))
+                : t <= _clip.StrokeEnd ? 1f
+                : 1f - Mathf.SmoothStep(0f, 1f, (t - _clip.StrokeEnd) / (_clip.ClipEnd - _clip.StrokeEnd));
+        }
+
+        /// <summary>She's been cut off: every gesture lets go at once and her body stops talking, the way a person
+        /// yields the floor.</summary>
+        void CutOff()
+        {
+            _bones?.RetractAll(0.2f);
+            if (_clip != null)
+            {
+                _anim.SetFloat(GestureSpeedId, 1f);
+                _anim.CrossFadeInFixedTime("Empty", 0.25f, _gestureLayer);
+            }
+            _clip = null;
+            _aim = null;
+            _gestureLookUntil = 0f;
+            _voiceAt = -100f;
+            _hushUntil = Time.time + 0.5f;
+            Debug.Log("[Silverhand] cut off: gestures let go, body back to listening");
         }
 
         // Locomotion
@@ -457,6 +558,11 @@ namespace Silverhand.Body
             Stance(moving);
             Talk();
             Fidget(moving);
+            ClipGesture();
+            if (_aim != null && TargetPoint(_aim, out var aimAt))
+                _aimPoint = _aim.Kind == TargetKind.User ? aimAt + Vector3.down * 0.35f : aimAt;  // at them, not their eyes
+            // Fades rather than drops when she's cut off mid-point.
+            _aimWeight = Mathf.MoveTowards(_aimWeight, _aim != null ? _clipPhase : 0f, Time.deltaTime / 0.2f);
             _userObstacle.position = new Vector3(User.position.x, 0f, User.position.z);
 
             var level = _meter != null ? _meter.Level : 0f;
@@ -487,7 +593,7 @@ namespace Silverhand.Body
             _stanceWeight = Mathf.MoveTowards(_stanceWeight, standing ? 1f : 0f, Time.deltaTime / (standing ? 0.6f : 0.25f));
             _anim.SetLayerWeight(_stanceLayer, _stanceWeight);
 
-            if (_meter != null && _meter.Level > 0.015f)
+            if (_meter != null && _meter.Level > 0.015f && Time.time > _hushUntil)
                 _voiceAt = Time.time;
             var talking = _talkClips.Count > 0 && Time.time - _voiceAt < talkHangover;
             var info = _anim.GetCurrentAnimatorStateInfo(_stanceLayer);
@@ -573,10 +679,35 @@ namespace Silverhand.Body
 
         void OnAnimatorIK(int layerIndex)
         {
+            if (layerIndex == _gestureLayer)
+            {
+                Aim();
+                return;
+            }
             var eyes = _anim.GetBoneTransform(HumanBodyBones.Head);
             var behind = eyes != null && Vector3.Angle(transform.forward, Vector3.ProjectOnPlane(_gazePoint - eyes.position, Vector3.up)) > 110f;
             _anim.SetLookAtWeight(behind ? 0.3f : 1f, 0.08f, 0.45f, 1f, 0.6f);
             _anim.SetLookAtPosition(_gazePoint + Saccade());
+        }
+
+        /// <summary>A point's hand on the line from her shoulder to its target, as far as her arm reaches (a hand
+        /// can't touch the window, only point at it), weighted by the clip's phase so it rises and falls with it.</summary>
+        void Aim()
+        {
+            var shoulder = _anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+            _anim.SetIKPositionWeight(AvatarIKGoal.RightHand, _aimWeight);
+            _anim.SetIKHintPositionWeight(AvatarIKHint.RightElbow, 0.5f * _aimWeight);
+            if (_aimWeight <= 0f || shoulder == null || _armLength <= 0f)
+                return;
+            var line = _aimPoint - shoulder.position;
+            // Something behind her: as far round as a right arm comfortably goes.
+            var side = Vector3.SignedAngle(transform.forward, Vector3.ProjectOnPlane(line, Vector3.up), Vector3.up);
+            if (Mathf.Abs(side) > 80f)
+                line = Quaternion.AngleAxis(Mathf.Sign(side) * 80f - side, Vector3.up) * line;
+            var along = line.normalized;
+            _anim.SetIKPosition(AvatarIKGoal.RightHand, shoulder.position + along * _armLength * 0.95f);
+            _anim.SetIKHintPosition(AvatarIKHint.RightElbow,
+                shoulder.position + along * _armLength * 0.4f + Vector3.down * 0.2f + transform.right * 0.15f);
         }
 
         Vector3 _saccade;
@@ -586,8 +717,7 @@ namespace Silverhand.Body
         /// she looks at them: eyes that never move look dead.</summary>
         Vector3 Saccade()
         {
-            var onUser = _gaze == null || Time.time > _gazeUntil || _gaze.Target?.Kind == TargetKind.User;
-            if (!onUser)
+            if (!_gazeOnUser)
                 return Vector3.zero;
             if (Time.time >= _nextSaccade)
             {
@@ -601,17 +731,29 @@ namespace Silverhand.Body
 
         Vector3 GazeGoal()
         {
-            if (_gaze == null || Time.time > _gazeUntil)
-                return User.position;
-            var target = _gaze.Target;
+            // Where she points or waves, unless she's chosen to look somewhere since (the director's glances wait).
+            var target = Time.time < _gestureLookUntil && _gestureLookSince >= _brainGazeSince ? _gestureLook
+                : _gaze != null && Time.time <= _gazeUntil ? _gaze.Target : null;
+            _gazeOnUser = target == null || target.Kind == TargetKind.User || !TargetPoint(target, out _);
+            return !_gazeOnUser && TargetPoint(target, out var point) ? point : User.position;
+        }
+
+        bool TargetPoint(Target target, out Vector3 point)
+        {
+            point = default;
             switch (target?.Kind)
             {
+                case TargetKind.User:
+                    point = User.position;
+                    return true;
                 case TargetKind.Anchor when target.Anchor != null && room.Anchors.TryGetValue(target.Anchor, out var anchor):
-                    return anchor.GetAnchorCenter();
+                    point = anchor.GetAnchorCenter();
+                    return true;
                 case TargetKind.Point when target.Point != null:
-                    return new Vector3(target.Point.X, target.Point.Y, target.Point.Z);
+                    point = new Vector3(target.Point.X, target.Point.Y, target.Point.Z);
+                    return true;
                 default:
-                    return User.position;
+                    return false;
             }
         }
 

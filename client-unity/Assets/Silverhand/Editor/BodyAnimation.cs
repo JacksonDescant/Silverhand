@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Silverhand.Protocol;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -19,8 +20,9 @@ namespace Silverhand.Editor
     ///    scripts/blender/beat_clips.py), as in-place Humanoid clips;
     /// 4. builds Body.controller: locomotion, sitting, leaning, turns and idle fidgets on the base layer; the
     ///    mocap on a full-body Stance layer while she stands (HumanoidBody crossfades its clips), with a QuietArms
-    ///    layer that settles her arms while she's quiet; talking and gestures on upper-body layers. A missing clip
-    ///    just leaves its state out.
+    ///    layer that settles her arms while she's quiet; talking on an upper-body layer; her arm-clip gestures
+    ///    (protocol/motions.yaml) on a right-arm Gestures layer, each run by its phases and aimed by IK from
+    ///    HumanoidBody. A missing clip just leaves its state out.
     /// HumanoidBody (runtime) drives the parameters, layers and state names used here.
     /// </summary>
     public static class BodyAnimation
@@ -40,7 +42,7 @@ namespace Silverhand.Editor
             "idle_breathing", "walk", "sitting_idle", "lean_wall", "talking_1", "talking_2",
         };
 
-        static Dictionary<string, string> Gestures => Silverhand.Body.HumanoidBody.GestureClips;
+        static IEnumerable<MotionSpec> ClipGestures => Motions.All.Values.Where(m => m.Source == MotionSource.Clip);
 
         // Mixamo names its Unity downloads "YBot@Clip Name.fbx". Its names (lowercase, no spaces or underscores)
         // -> the clip names this file and docs/animations.md use. Our own names pass through as they are.
@@ -245,13 +247,12 @@ namespace Silverhand.Editor
                          ("TalkVariant", AnimatorControllerParameterType.Float), ("FidgetIndex", AnimatorControllerParameterType.Int),
                          ("Fidget", AnimatorControllerParameterType.Trigger), ("TurnLeft", AnimatorControllerParameterType.Trigger),
                          ("TurnRight", AnimatorControllerParameterType.Trigger),
+                         ("GestureSpeed", AnimatorControllerParameterType.Float),
                      })
                 controller.AddParameter(name, type);
-            foreach (var trigger in Gestures.Values.Distinct())
-                controller.AddParameter(GestureTrigger(trigger), AnimatorControllerParameterType.Trigger);
             controller.parameters = controller.parameters.Select(p =>
             {
-                if (p.name == "WalkRate") p.defaultFloat = 1f;
+                if (p.name is "WalkRate" or "GestureSpeed") p.defaultFloat = 1f;
                 return p;
             }).ToArray();
 
@@ -259,8 +260,10 @@ namespace Silverhand.Editor
             StanceLayers(controller, clips, mocap);
             var mask = UpperBodyMask();
             TalkingLayer(controller, clips, mask);
-            // Wave and point are right-arm clips: her torso, head and other arm keep the mocap and her gaze.
-            GestureLayer(controller, clips, Mask(RightArmMaskPath, part => part is AvatarMaskBodyPart.RightArm or AvatarMaskBodyPart.RightFingers));
+            // Wave and point are right-arm clips: her torso, head and other arm keep the mocap and her gaze. The hand's IK
+            // is in the mask so a point can aim it.
+            GestureLayer(controller, clips, Mask(RightArmMaskPath, part => part is AvatarMaskBodyPart.RightArm
+                or AvatarMaskBodyPart.RightFingers or AvatarMaskBodyPart.RightHandIK));
             AssetDatabase.SaveAssets();
             Debug.Log($"[Silverhand] built {ControllerPath} from {clips.Count} clips: {string.Join(", ", clips.Keys.OrderBy(k => k))}; " +
                       $"{mocap.Count} mocap clips ({mocap.Keys.Count(k => k.StartsWith("talk_"))} talking, " +
@@ -295,8 +298,6 @@ namespace Silverhand.Editor
                 UnityEngine.Object.DestroyImmediate(her);
             }
         }
-
-        public static string GestureTrigger(string clip) => "G_" + clip;
 
         /// <summary>How fast the walk clip travels (m/s, from its extracted root motion), so HumanoidBody can play it
         /// at the speed she's actually moving and her feet don't slide. 0 if the clip was downloaded in place.</summary>
@@ -416,25 +417,29 @@ namespace Silverhand.Editor
             controller.layers[index].stateMachine.defaultState = talk;
         }
 
+        /// <summary>One state per arm-clip gesture, named after it. HumanoidBody crossfades into a state at its clip_start
+        /// and drives GestureSpeed through its phases; the state goes back to Empty at clip_end.</summary>
         static void GestureLayer(AnimatorController controller, Dictionary<string, AnimationClip> clips, AvatarMask mask)
         {
             var index = AddMaskedLayer(controller, "Gestures", mask, 1f);  // before reading layers: it adds one
+            var layers = controller.layers;
+            layers[index].iKPass = true;  // HumanoidBody aims a point's hand
+            controller.layers = layers;
             var sm = controller.layers[index].stateMachine;
             var empty = sm.AddState("Empty");
             sm.defaultState = empty;
-            foreach (var clip in Gestures.Values.Distinct())
+            foreach (var gesture in ClipGestures)
             {
-                if (!clips.TryGetValue(clip, out var motion))
+                if (!clips.TryGetValue(gesture.Clip, out var motion))
                     continue;
-                var state = sm.AddState(clip);
+                var state = sm.AddState(gesture.Name);
                 state.motion = motion;
-                var go = sm.AddAnyStateTransition(state);
-                go.duration = 0.3f;
-                go.canTransitionToSelf = false;
-                go.AddCondition(AnimatorConditionMode.If, 0, GestureTrigger(clip));
-                var back = Transition(state, empty, 0.45f);
+                state.mirror = gesture.Mirror;  // Mixamo's point is a left arm; this layer is her right
+                state.speedParameter = "GestureSpeed";
+                state.speedParameterActive = true;
+                var back = Transition(state, empty, 0.4f);
                 back.hasExitTime = true;
-                back.exitTime = 0.85f;
+                back.exitTime = gesture.ClipEnd;
             }
         }
 

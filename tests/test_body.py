@@ -241,6 +241,58 @@ def test_brain_marks_where_tags_fall_in_her_speech():
     assert cues == [("Emotion", 0), ("Body", len("Fine. "))]  # the unknown [smirks] is dropped, not cued
 
 
+def with_window(world: WorldState) -> WorldState:
+    """The test room plus a window ahead of them and a second table behind, as Space Setup labels them."""
+    world.apply(Room(anchors=[*world.anchors.values(),
+        Anchor(id="window_frame_1", label="window_frame", center=Vec3(x=0.5, y=1.4, z=4), size=Vec3(x=1, y=1.2, z=0),
+               yaw=180),
+        Anchor(id="table_2", label="table", center=Vec3(x=0, y=0.4, z=-3), size=Vec3(x=1, y=0.8, z=0.6), yaw=0),
+    ]))
+    return world
+
+
+def test_she_names_things_by_id_word_or_the_word_her_context_reads():
+    world = with_window(room_world(her=(0, 0, 1.8)))
+    assert world.find("table_2").id == "table_2"
+    assert world.find("table").id == "table_1"  # the nearer of two, to her
+    assert world.find("window").id == "window_frame_1"
+    assert world.find("window_1").id == "window_frame_1"  # her context reads it "window_frame_1 (window)"
+    assert world.find("couch_9") is None  # a made-up index is not the couch
+    assert world.find("wall_face") is None  # structure isn't something she points at
+
+
+def test_gestures_come_from_her_motion_vocabulary():
+    world = room_world()
+    nodding, _ = from_tag(Body("gesture", "nodding"), world)
+    assert (nodding.name, nodding.target, nodding.duration) == ("nod", None, 0.0)
+    assert from_tag(Body("gesture", "twirl"), world) == (None, "unknown gesture 'twirl'")
+    at_them, _ = from_tag(Body("gesture", "nod:user"), world)
+    assert (at_them.name, at_them.target) == ("nod", None)  # a nod at someone is just a nod
+    gasp, _ = from_tag(Vocal("gasp"), world)
+    assert gasp.name == "gasp"
+
+
+def test_point_and_wave_aim_at_things_in_the_room():
+    world = with_window(room_world())
+    point, _ = from_tag(Body("gesture", "point:window"), world)
+    assert (point.name, point.target.kind, point.target.anchor) == ("point", "anchor", "window_frame_1")
+    assert point.duration == pytest.approx(0.6)  # the manifest's hold
+    at_them, _ = from_tag(Body("gesture", "pointing:you"), world)
+    assert (at_them.name, at_them.target.kind) == ("point", "user")
+    assert from_tag(Body("gesture", "point"), world)[0].target is None
+    wave, _ = from_tag(Body("gesture", "wave"), world)
+    assert wave.target.kind == "user"  # a wave is at the person unless she says otherwise
+    assert from_tag(Body("gesture", "point:couch_9"), world) == (None, "point target 'couch_9' isn't in the room")
+
+
+def test_looks_written_as_gestures_are_looks():
+    world = room_world()
+    back, _ = from_tag(Body("gesture", "look:user"), world)
+    assert (back.layer, back.target.kind, back.duration) == ("gaze", "user", 0)
+    glance, _ = from_tag(Body("gesture", "glance_at:table"), world, look_seconds=2.5)
+    assert (glance.layer, glance.target.anchor, glance.duration) == ("gaze", "table_1", 2.5)
+
+
 def test_come_here_and_moves_written_as_gestures():
     world = room_world()
     come, _ = from_tag(Body("move", "walk_to:them"), world)
@@ -267,6 +319,27 @@ def test_her_repeated_gestures_are_dropped():
         asyncio.run(bridge._tag(TagCueFrame(event=Body("gesture", "shrug"), offset=0)))
     asyncio.run(bridge._tag(TagCueFrame(event=Body("gesture", "nod"), offset=0)))
     assert [f.message["name"] for f in pushed] == ["shrug", "nod"]
+
+
+def test_gesture_cues_lead_their_word_by_the_preparation_and_cool_down_per_gesture():
+    import asyncio
+
+    from server.voice.body import BodyBridge, TagCueFrame
+
+    bridge = BodyBridge(world=room_world(), cfg=CFG)
+    pushed = []
+
+    async def push(frame, direction=None):
+        pushed.append(frame)
+
+    bridge.push_frame = push
+    asyncio.run(bridge._tag(TagCueFrame(event=Body("gesture", "shrug"), offset=4)))
+    asyncio.run(bridge._tag(TagCueFrame(event=Body("look", "table_1"), offset=9)))
+    assert [(f.message["name"] or f.message["action"], f.offset, f.lead) for f in pushed] == [
+        ("shrug", 4, pytest.approx(0.38)), ("look_at", 9, 0.0)]
+    bridge._last_gesture["shrug"] -= CFG["repeat_gesture_secs"] + 1  # past the usual cooldown, not a shrug's
+    asyncio.run(bridge._tag(TagCueFrame(event=Body("gesture", "shrug"), offset=0)))
+    assert len(pushed) == 2
 
 
 def eye_contact(phase_events, seconds=120.0, seed=3) -> float:

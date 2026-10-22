@@ -102,6 +102,24 @@ class WorldState:
     def seats(self) -> list[Anchor]:
         return [a for a in self.anchors.values() if a.label in SEATS or a.seats]
 
+    def find(self, name: str) -> Anchor | None:
+        """The anchor she means by `name`: its id (couch_1); a bare word for the nearest of that kind (couch,
+        window); or the word her context reads with the id's index (window_1 for window_frame_1). A made-up index
+        (couch_9 when there's only couch_1) finds nothing."""
+        if name in self.anchors:
+            return self.anchors[name]
+        word, _, index = name.rpartition("_")
+        if not (word and index.isdigit()):
+            word, index = name, ""
+        labels = {word} | {label for label, spoken in LABEL_WORDS.items() if spoken.replace(" ", "_") == word}
+        if index:
+            return next((self.anchors[f"{label}_{index}"] for label in labels if f"{label}_{index}" in self.anchors), None)
+        kind = [a for a in self.anchors.values() if a.label in labels and a.label not in STRUCTURAL]
+        near = self.body.position if self.body else self.head.head_position if self.head else None
+        if not kind or near is None:
+            return kind[0] if kind else None
+        return min(kind, key=lambda a: flat_distance(near, a.center))
+
     # Her context block (protocol/README.md, "Body context")
 
     def describe_room(self) -> str:

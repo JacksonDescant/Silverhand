@@ -165,6 +165,8 @@ PC is only a fallback for any Mac-disabled authoring feature.
 - Gaze: Animator humanoid IK (`SetLookAtWeight`) for head/body, eye bones aimed separately with saccades; Animation
   Rigging only if needed (profile first; it may run on the main thread on Quest).
 - Gestures: Animator triggers on an upper-body layer (shrug, nod, shake_head, wave, point) — Mixamo + hand-tuned.
+  Since 2026-10-22: her motion vocabulary in `protocol/motions.yaml`, bone gestures plus right-arm clips played by
+  their phases, a point aimed by IK (`docs/animations.md`, decisions row 30).
 - Idle life: breathing additive, blink, weight shifts; speech beats + head motion from her voice loudness.
 
 ### Phase 5 — Face

@@ -117,9 +117,12 @@ class Intent(BaseModel):
     layer: Literal["locomotion", "gaze", "gesture"]
     action: Literal["walk_to", "sit_on", "lean_on", "stand", "turn_to", "idle", "look_at", "gesture"]
     target: Target | None = None
-    name: str = Field(default="", description="gesture name: shrug, nod, shake_head, wave, point…")
+    name: str = Field(default="", description="gesture name, from protocol/motions.yaml: shrug, nod, point…")
     speed: Literal["slow", "normal", "brisk"] = "normal"
-    duration: float = Field(default=0.0, description="seconds before a gaze or gesture lets go; 0 = until replaced")
+    duration: float = Field(default=0.0, description="gaze: seconds before it lets go, 0 = until replaced; "
+                                                     "gesture: seconds its stroke is held, 0 = not held")
+    lead: float = Field(default=0.0, description="gesture: seconds from now until its stroke should land on her word; "
+                                                 "0 = no word to land on, play at its own pace")
     source: Literal["brain", "director"]
 
 

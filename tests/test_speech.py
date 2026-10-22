@@ -2,8 +2,8 @@ from server.voice.body import SpeechCueFrame
 from server.voice.speech import CueTimer
 
 
-def cue(offset: int, name: str) -> SpeechCueFrame:
-    return SpeechCueFrame(message={"type": "intent", "name": name}, offset=offset)
+def cue(offset: int, name: str, lead: float = 0.0) -> SpeechCueFrame:
+    return SpeechCueFrame(message={"type": "intent", "name": name}, offset=offset, lead=lead)
 
 
 def samples(n: int) -> bytes:
@@ -37,6 +37,16 @@ def test_cues_after_her_last_word_wait_for_the_end():
     assert flatten(timer.place(samples(500), 500)) == [500]
     assert flatten(timer.place(b"", 500)) == []
     assert [m["name"] for m in timer.rest()] == ["end", "after"]
+
+
+def test_a_gesture_goes_its_preparation_early_so_its_stroke_lands_on_the_word():
+    # 1000 samples a second, so samples read as milliseconds; the chunk is 1000 samples
+    timer = CueTimer(0, 10, [cue(5, "shrug", lead=0.2), cue(5, "look"), cue(1, "nod", lead=0.3)], sample_rate=1000)
+    parts = timer.place(samples(1000), 1000)
+    assert flatten(parts) == ["nod", 300, "shrug", 200, "look", 500]
+    assert parts[0]["lead"] == 0.1  # its word is 100 ms in: the chunk's start is as early as it can go
+    assert parts[2]["lead"] == 0.2
+    assert "lead" not in parts[4]  # not a gesture: exactly on its word
 
 
 def test_quiet_edge_finds_the_silence_at_either_end():

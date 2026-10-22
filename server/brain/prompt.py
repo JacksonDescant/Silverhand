@@ -1,7 +1,8 @@
 """Assemble chat messages from a byte-identical stable prefix plus per-turn dynamic context.
 
-- Stable prefix: persona/character.md (with HTML comments stripped) followed by standing_rules.md. It's built
-  once per session and sent unchanged as the system message, so the prefix cache always hits it.
+- Stable prefix: persona/character.md (with HTML comments stripped) followed by standing_rules.md, with its
+  {gestures} and {aimed} filled from her motion vocabulary (protocol/motions.yaml). It's built once per session and
+  sent unchanged as the system message, so the prefix cache always hits it.
 - Dynamic context: a <context> block at the top of each user message (time now; memories, room and vision later).
 - History keeps every message exactly as sent, so each prompt extends the previous one token for token. This
   is what lets mlx-vlm's prefix cache work on Gemma 4's sliding-window layers (see protocol/README.md).
@@ -10,6 +11,8 @@
 import re
 from datetime import datetime
 from pathlib import Path
+
+from server.body.motions import prompt_vocabulary
 
 RULES_PATH = Path(__file__).with_name("standing_rules.md")
 
@@ -22,6 +25,8 @@ _HTML_COMMENT = re.compile(r"<!--.*?-->\s*", re.DOTALL)
 def load_stable_prefix(persona_path: Path, rules_path: Path = RULES_PATH) -> str:
     persona = _HTML_COMMENT.sub("", persona_path.read_text()).strip()
     rules = rules_path.read_text().strip()
+    for name, words in prompt_vocabulary().items():
+        rules = rules.replace(f"{{{name}}}", words)
     return f"{persona}\n\n{rules}\n" if persona else f"{rules}\n"
 
 

@@ -1,0 +1,113 @@
+# Her motion vocabulary: every gesture her body can make, with what the server and the headset need to time it,
+# aim it and keep it from repeating. The spec is protocol/README.md ("Motions").
+#
+# Each motion is phase-annotated, after HandProxy (Liang et al., IMWUT 2025) and BML's sync points: a preparation
+# leads up to the stroke (the moment that lands on her word: the bottom of a nod, a shrug's shoulders at their
+# highest, the arm out in a point), the stroke can be held, and a retraction brings her back to rest. The server
+# sends a gesture's cue `prep` seconds before its word, so the stroke lands on it; the headset stretches or
+# squeezes the preparation to the lead it actually got.
+#
+# Fields:
+#   source       bone: BoneGestures turns her bones over whatever she's doing; clip: an arm clip on the Gestures layer
+#   mask         what it moves: head, shoulders (and chest), right_arm
+#   prompt       listed to the brain as a gesture it can tag (sounds like [laugh] become gestures without a tag)
+#   aliases      other names she uses for it; <gesture=nodding> plays nod
+#   prep         bone: seconds from rest to the stroke; retract: seconds from the stroke back to rest (one nod, two turns
+#                of a head shake; the headset adds the extra nod or turn)
+#   clip, length, mirror
+#                clip: the clip (client-unity/.../Animations/Mixamo), its length in seconds, and whether it plays
+#                mirrored left-right (Mixamo's point is a left arm; her Gestures layer is her right arm)
+#   clip_start, stroke_at, stroke_end, clip_end
+#                clip: where in the clip (0..1) she starts, the stroke begins and ends, and she's back at rest. prep and
+#                retract follow from them. Measured from the right hand's height and reach in each clip.
+#   hold         seconds the stroke is held (a point stays on its target a moment); 0 = it isn't
+#   target       none, or optional: <gesture=point:ID> aims it at user or an anchor id from her context
+#   default_target
+#                where an optional target goes when she gives none (a wave is at the person)
+#   contact      the joint that does the aiming (HumanoidBody puts it on the line to the target by IK); none = she
+#                only looks at the target
+#   cooldown     seconds before the same gesture of hers plays again (she shrugged 12 times in 16 turns); absent =
+#                body.repeat_gesture_secs in server/config.yaml
+
+shrug:
+  source: bone
+  mask: shoulders
+  prompt: true
+  aliases: [shrugs, shrugging]
+  prep: 0.38
+  retract: 0.52
+  cooldown: 45
+
+nod:
+  source: bone
+  mask: head
+  prompt: true
+  aliases: [nods, nodding, nod_yes]
+  prep: 0.21
+  retract: 0.21
+
+shake_head:
+  source: bone
+  mask: head
+  prompt: true
+  aliases: [head_shake, shakes_head, shaking_head, shake]
+  prep: 0.1
+  retract: 0.82
+
+wave:
+  source: clip
+  mask: right_arm
+  prompt: true
+  aliases: [waves, waving, wave_hello, wave_goodbye]
+  clip: wave
+  length: 4.47
+  clip_start: 0.1
+  stroke_at: 0.22
+  stroke_end: 0.63
+  clip_end: 0.8
+  target: optional
+  default_target: user
+
+point:
+  source: clip
+  mask: right_arm
+  prompt: true
+  aliases: [points, pointing, point_at, gesture_at, gesture_to, indicate]
+  clip: point
+  length: 4.7
+  mirror: true
+  clip_start: 0.26
+  stroke_at: 0.43
+  stroke_end: 0.5
+  clip_end: 0.66
+  hold: 0.6
+  target: optional
+  contact: right_index
+
+laugh:
+  source: bone
+  mask: shoulders
+  aliases: [laughs, laughing]
+  prep: 0.15
+  retract: 1.35
+
+chuckle:
+  source: bone
+  mask: shoulders
+  aliases: [chuckles, chuckling]
+  prep: 0.08
+  retract: 0.72
+
+sigh:
+  source: bone
+  mask: shoulders
+  aliases: [sighs, sighing]
+  prep: 0.8
+  retract: 1.1
+
+gasp:
+  source: bone
+  mask: shoulders
+  aliases: [gasps, gasping]
+  prep: 0.12
+  retract: 0.48

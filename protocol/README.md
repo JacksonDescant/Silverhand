@@ -3,29 +3,31 @@
 This is the spec for everything that crosses a boundary:
 - **LLM output markup**, parsed by `server/brain/tags.py`.
 - **Data-channel messages**, defined as pydantic models on the server with matching C# classes on the client.
+- **Her motion vocabulary** (`protocol/motions.yaml`), shared by the server and the client.
 
 Update this file whenever a message changes.
 
 ## LLM output markup
 
-The brain's reply is streamed as plain speech with inline tags. The model learns the tags from `server/brain/standing_rules.md`. `server/brain/tags.py` splits the stream into **text** (spoken by MiniCPM-o) and **events** (for the body from M5; the voice doesn't take them yet, see PLAN.md M3).
+The brain's reply is streamed as plain speech with inline tags. The model learns the tags from `server/brain/standing_rules.md`. `server/brain/tags.py` splits the stream into **text** (spoken by MiniCPM-o) and **events** (for her body and face, sent between her audio frames where she wrote them; see "Timing" below).
 
 | Kind | Syntax | Example | Event |
 |---|---|---|---|
 | Vocal sound | `[name]` | `[laugh]` | `Vocal(name)` |
 | Tone | `<emotion=name>` at a clause start (`tone=` and `mood=` are accepted as aliases) | `<emotion=wry>` | `Emotion(name)`, which applies until the next one |
-| Gesture | `<gesture=name>` | `<gesture=shrug>` | `Body("gesture", name)` |
+| Gesture | `<gesture=name>` or `<gesture=name:target>` | `<gesture=shrug>`, `<gesture=point:window_frame_1>` | `Body("gesture", "point:window_frame_1")` |
 | Look | `<look=target>` | `<look=user>`, `<look=couch_1>` | `Body("look", target)` |
 | Move | `<move=action:target>` | `<move=walk_to:couch_1>` | `Body("move", "walk_to:couch_1")` |
 
-**Vocabularies.** The standing rules list the preferred names. The parser accepts any lowercase `[a-z_]` name, so new emotions and gestures don't need a parser change; consumers map names they don't recognise to a default.
+**Vocabularies.** The standing rules list the preferred names; the gesture list in them is filled from `protocol/motions.yaml`. The parser accepts any lowercase `[a-z_]` name, so new emotions and gestures don't need a parser change. The body takes only gestures in her motion vocabulary, by name or alias (`nodding` plays `nod`) and drops the rest, with the reason, in the session's body log. Spaces by a colon are dropped (`point : window_1` is `point:window_1`).
 
 | Kind | Known names |
 |---|---|
 | Vocal | `laugh`, `chuckle`, `sigh`, `gasp` |
 | Emotion | `neutral`, `wry`, `warm`, `amused`, `irritated`, `tired`, `excited`, `sad`, `curious` |
-| Gesture | `shrug`, `nod`, `shake_head`, `wave`, `point` |
-| Move actions | `walk_to`, `sit_on`, `lean_on`, `stand`. Targets are anchor ids from the context block, or `user` (`walk_to:user`: come over to them). A move written as a gesture is read as the move. |
+| Gesture | `shrug`, `nod`, `shake_head`, `wave`, `point` (and `laugh`, `chuckle`, `sigh`, `gasp`, from her sounds). `wave` and `point` take a target; a wave without one is at the user. |
+| Move actions | `walk_to`, `sit_on`, `lean_on`, `stand`. A move written as a gesture is read as the move, and a look written as one (`<gesture=look:user>`) as the look. |
+| Targets | `user` (`them`, `you`, `me`), an anchor id from the context block, a bare word for the nearest of that kind (`couch`, `window`), or the word her context reads with the id's index (`window_1` for `window_frame_1`). A made-up index (`couch_9`) is dropped. `walk_to:user` comes over to them. |
 
 **Robustness rules** (the model will sometimes get the syntax wrong):
 
@@ -102,7 +104,7 @@ for the whole session (label plus index, in a deterministic order).
 
 | Type | Fields |
 |---|---|
-| `intent` | `id`, `layer`, `action`, `target` (`kind`: user, anchor, point; `anchor` or `point`), `name` (gesture), `speed` (slow, normal, brisk), `duration` (s; 0 = until replaced), `source` (brain, director) |
+| `intent` | `id`, `layer`, `action`, `target` (`kind`: user, anchor, point; `anchor` or `point`), `name` (gesture), `speed` (slow, normal, brisk), `duration` (s; gaze: 0 = until replaced; gesture: how long its stroke is held), `lead` (s; gesture: until its stroke should land, 0 = no word to land on), `source` (brain, director) |
 | `emotion` | `name`, `intensity` (0–1). Applies until the next one. |
 | `speaking_state` | `state`: started, stopped, interrupted |
 
@@ -113,10 +115,33 @@ glance never cancels a walk:
 |---|---|
 | locomotion | `walk_to` (an anchor, a point, or the user: the headset picks a spot ~1 m in front of them), `sit_on`, `lean_on`, `stand`, `turn_to`, `idle` |
 | gaze | `look_at` (with `duration` > 0 it's a glance; then her gaze returns to the user) |
-| gesture | `gesture` (`name`: shrug, nod, shake_head, wave, point…) |
+| gesture | `gesture` (`name` from `protocol/motions.yaml`; `target` for a wave or a point) |
 
 The client can't always do what it's asked (no path, no seat): it reports `failed` with a reason and stays put.
 
 **Timing.** Intents and emotions that come from tags in her reply are sent between her audio frames at the point
-where she wrote the tag (char-proportional within each spoken chunk; `server/voice/speech.py`), so a shrug lands on
-the word. Director intents (gaze, nods, placement) go out immediately.
+where she wrote the tag (char-proportional within each spoken chunk; `server/voice/speech.py`). A gesture goes its
+preparation (`prep`) earlier, as far back as the start of its chunk, with the lead it got in `lead`, so its stroke
+lands on the word: the headset stretches or squeezes the preparation to fit. Director intents (gaze, nods,
+placement) and `speaking_state` go out immediately. The headset's audio playout delay isn't measured yet, so strokes
+may land a little early.
+
+**Cut off.** On `speaking_state: interrupted` the headset lets every gesture go (0.2 s), and her body stops talking.
+
+## Motions
+
+`protocol/motions.yaml` is her motion vocabulary, after HandProxy (Liang et al., IMWUT 2025) and BML's sync points:
+each gesture is annotated with its phases (preparation up to the stroke, an optional hold, retraction), whether it
+takes a target, which joint aims it, and how soon it may repeat. The file's header documents every field.
+
+- The server loads it in `server/body/motions.py`: names and aliases for tags, `prep` for cue timing, `cooldown` for
+  repeats, and the brain's gesture list.
+- `uv run python -m scripts.gen_csharp` writes the same table to
+  `client-unity/Assets/Silverhand/Scripts/Protocol/Motions.g.cs` (`Motions.All`, as `MotionSpec`); `make test` fails
+  if it's stale.
+- On the headset, `BoneGestures` plays the `bone` motions and `HumanoidBody` the `clip` motions on the right-arm
+  Gestures layer, whose states `make quest-animations` builds from the same table (mirrored where `mirror` is set).
+  A point's hand is aimed along the line to its target by IK, and she looks where she points or waves.
+
+To add a gesture: an entry in `motions.yaml` (a Mixamo clip in `client-unity/Imports/Mixamo` for a `clip` motion, or a
+case in `BoneGestures.Apply` for a `bone` one), `make csharp`, `make quest-animations`.

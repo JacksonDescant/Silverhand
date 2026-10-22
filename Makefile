@@ -42,7 +42,7 @@ headset:  ## voice loop reachable from the Quest over LiveKit (needs `make serve
 body-smoke:  ## fake headset over LiveKit: room + poses + recorded speech in; checks her audio, intents and timing
 	uv run python -m scripts.body_smoke
 
-csharp:  ## regenerate the Unity client's protocol classes from server/protocol/messages.py
+csharp:  ## regenerate the Unity client's protocol classes (server/protocol/messages.py) and motion table (protocol/motions.yaml)
 	uv run python -m scripts.gen_csharp
 
 quest-setup:  ## apply the Quest project settings to client-unity/ (close the Unity Editor first)

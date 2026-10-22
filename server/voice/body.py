@@ -2,7 +2,7 @@
 
 - Her tags arrive as TagCueFrame (from BrainProcessor). Valid ones become intents and emotions
   (server/body/intents.py) and go on to her voice as SpeechCueFrame, which sends each one between her audio
-  frames where she wrote it (speech.py).
+  frames where she wrote it, a gesture a little earlier so its stroke lands there (speech.py).
 - The conversation frames (they start, pause, stop; she starts, stops, is cut off) drive the director
   (server/body/director.py). Its intents go out at once.
 - `speaking_state` brackets her voice for the headset.
@@ -38,6 +38,7 @@ from pydantic import BaseModel, ValidationError
 
 from server.body.director import BodyDirector
 from server.body.intents import from_tag
+from server.body.motions import find_motion
 from server.body.world import WorldState
 from server.brain.tags import Body, Emotion, Vocal
 from server.protocol.messages import Hello, Intent, IntentStatus, SpeakingState, parse_client, to_wire
@@ -53,10 +54,12 @@ class TagCueFrame(DataFrame):
 
 @dataclass
 class SpeechCueFrame(DataFrame):
-    """A message for the body, to be sent when her voice reaches `offset` characters into the reply."""
+    """A message for the body, to be sent when her voice reaches `offset` characters into the reply, or `lead`
+    seconds before that: a gesture's preparation, so its stroke lands on the word (protocol/motions.yaml)."""
 
     message: dict
     offset: int
+    lead: float = 0.0
 
 
 class BodyBridge(FrameProcessor):
@@ -133,18 +136,22 @@ class BodyBridge(FrameProcessor):
             self._log({"by": "brain", "dropped": dropped})
             return
         now = time.monotonic()
+        lead = 0.0
         if isinstance(message, Intent) and message.layer == "gesture":
+            motion = find_motion(message.name)
             # In the first headset session she shrugged 12 times in 16 turns; a person doesn't.
-            if now - self._last_gesture.get(message.name, -1e9) < self._cfg["repeat_gesture_secs"]:
+            cooldown = motion.cooldown if motion.cooldown is not None else self._cfg["repeat_gesture_secs"]
+            if now - self._last_gesture.get(message.name, -1e9) < cooldown:
                 self._log({"by": "brain", "dropped": f"repeated {message.name}"})
                 return
             self._last_gesture[message.name] = now
+            lead = motion.prep
         if isinstance(message, Intent):
             self.director.brain_intent(message, now)
         wire = to_wire(message)
         self._log({"by": "brain", **wire})
         self.sent.append(wire)
-        await self.push_frame(SpeechCueFrame(message=wire, offset=cue.offset))
+        await self.push_frame(SpeechCueFrame(message=wire, offset=cue.offset, lead=lead))
 
     async def _ticker(self) -> None:
         while True:

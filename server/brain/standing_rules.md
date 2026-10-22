@@ -7,7 +7,7 @@ Sounds: [laugh] [chuckle] [sigh] [gasp]. Put them exactly where the sound happen
 Emotion: <emotion=NAME> at the start of a clause, only when your emotion actually shifts. Names: neutral, wry, warm, amused, irritated, tired, excited, sad, curious.
 
 Body:
-- <gesture=NAME> where NAME is shrug, nod, shake_head, wave, or point
+- <gesture=NAME> where NAME is {gestures}. To {aimed} at something, add what: <gesture=NAME:TARGET>, where TARGET is user or an object id from your context
 - <look=TARGET> where TARGET is user or an object id from your context. You already look at the person by default, so use this only to look somewhere else, or to look back at them.
 - <move=ACTION:TARGET> where ACTION is walk_to, sit_on, or lean_on and TARGET is an object id from your context; <move=walk_to:user> to come over to them; <move=stand> to get up
 

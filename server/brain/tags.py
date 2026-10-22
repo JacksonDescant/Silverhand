@@ -47,6 +47,7 @@ _ANGLE_TAG = re.compile(r"<\s*(/?)\s*([A-Za-z_]+)\s*(?:[=:]\s*([^<>]*?))?\s*>")
 _BRACKET_FRAGMENT = re.compile(r"\[[A-Za-z _-]*")
 _ANGLE_FRAGMENT = re.compile(r"</?[A-Za-z_]+\s*(?:[=:][^<>]*)?")
 _SPACE_RUN = re.compile(r"[ \t]{2,}")
+_SPACED_COLON = re.compile(r"\s*:\s*")
 _SPECIALS = "[<*"
 
 
@@ -61,7 +62,8 @@ def sound_from_words(words: str) -> str | None:
 
 
 def _normalize_value(value: str) -> str:
-    return value.strip().strip("\"'").strip().lower().replace(" ", "_")
+    """' Point : Window_1 ' -> 'point:window_1' (a space by the colon would otherwise become part of a name)."""
+    return _SPACED_COLON.sub(":", value.strip().strip("\"'").strip()).lower().replace(" ", "_")
 
 
 class TagParser:
