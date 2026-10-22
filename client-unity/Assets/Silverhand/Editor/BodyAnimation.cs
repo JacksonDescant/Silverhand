@@ -20,7 +20,8 @@ namespace Silverhand.Editor
     ///    scripts/blender/beat_clips.py), as in-place Humanoid clips;
     /// 4. builds Body.controller: locomotion, sitting, leaning, turns and idle fidgets on the base layer; the
     ///    mocap on a full-body Stance layer while she stands (HumanoidBody crossfades its clips), with a QuietArms
-    ///    layer that settles her arms while she's quiet; talking on an upper-body layer; her arm-clip gestures
+    ///    layer that settles her arms (more while she's quiet, some while she talks); a Fingers layer that keeps her
+    ///    hands relaxed; talking on an upper-body layer; her arm-clip gestures
     ///    (protocol/motions.yaml) on a right-arm Gestures layer, each run by its phases and aimed by IK from
     ///    HumanoidBody. A missing clip just leaves its state out.
     /// HumanoidBody (runtime) drives the parameters, layers and state names used here.
@@ -36,6 +37,7 @@ namespace Silverhand.Editor
         const string MaskPath = "Assets/Silverhand/Animations/UpperBody.mask";
         const string ArmsMaskPath = "Assets/Silverhand/Animations/Arms.mask";
         const string RightArmMaskPath = "Assets/Silverhand/Animations/RightArm.mask";
+        const string FingersMaskPath = "Assets/Silverhand/Animations/Fingers.mask";
 
         static readonly HashSet<string> Looping = new()
         {
@@ -291,6 +293,7 @@ namespace Silverhand.Editor
 
             BaseLayer(controller, clips);
             StanceLayers(controller, clips, mocap);
+            FingersLayer(controller, clips);
             var mask = UpperBodyMask();
             TalkingLayer(controller, clips, mask);
             // Wave and point are right-arm clips: her torso, head and other arm keep the mocap and her gaze. The hand's IK
@@ -435,6 +438,19 @@ namespace Silverhand.Editor
             var rest = armsMachine.AddState("Rest");
             rest.motion = clips["idle_breathing"];
             armsMachine.defaultState = rest;
+        }
+
+        /// <summary>Her fingers in a relaxed pose (the Mixamo idle's hands) over everything below it: the conversation
+        /// mocap's finger capture splays and hyper-extends them. HumanoidBody sets how much (relaxedFingers); the
+        /// Gestures layer above still shapes her right hand for a wave or a point.</summary>
+        static void FingersLayer(AnimatorController controller, Dictionary<string, AnimationClip> clips)
+        {
+            var index = AddMaskedLayer(controller, "Fingers", Mask(FingersMaskPath, part => part is AvatarMaskBodyPart.LeftFingers
+                or AvatarMaskBodyPart.RightFingers), 0.75f);
+            var sm = controller.layers[index].stateMachine;
+            var rest = sm.AddState("Relaxed");
+            rest.motion = clips["idle_breathing"];
+            sm.defaultState = rest;
         }
 
         static void TalkingLayer(AnimatorController controller, Dictionary<string, AnimationClip> clips, AvatarMask mask)

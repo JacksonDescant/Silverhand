@@ -46,6 +46,12 @@ namespace Silverhand.Body
         [SerializeField] float faceUserBeyondDegrees = 55f;
         [Tooltip("While she's quiet, how far her arms settle from the mocap toward a resting pose (0..1).")]
         [SerializeField] float quietArms = 0.4f;
+        [Tooltip("While she talks, how far her arms settle toward the resting pose: the conversation mocap's speaker " +
+                 "gestures bigger than she should (0..1).")]
+        [SerializeField] float talkingArms = 0.35f;
+        [Tooltip("How far her fingers hold a relaxed pose over the mocap, whose finger capture splays and hyper-extends " +
+                 "them (0..1). A wave or a point still shapes her right hand.")]
+        [SerializeField] float relaxedFingers = 0.75f;
         [Tooltip("Seconds of silence in her voice before her body goes from talking back to calm.")]
         [SerializeField] float talkHangover = 1.2f;
 
@@ -66,7 +72,7 @@ namespace Silverhand.Body
         int _talkingLayer = -1;
         float _talkWeight;
 
-        int _stanceLayer = -1, _armsLayer = -1;
+        int _stanceLayer = -1, _armsLayer = -1, _fingersLayer = -1;
         readonly List<int> _calmClips = new(), _talkClips = new();
         readonly Dictionary<int, string> _clipNames = new();
         float _stanceWeight, _armsWeight;
@@ -113,6 +119,9 @@ namespace Silverhand.Body
             _talkingLayer = _anim.GetLayerIndex("Talking");
             _stanceLayer = _anim.GetLayerIndex("Stance");
             _armsLayer = _anim.GetLayerIndex("QuietArms");
+            _fingersLayer = _anim.GetLayerIndex("Fingers");
+            if (_fingersLayer >= 0)
+                _anim.SetLayerWeight(_fingersLayer, relaxedFingers);
             _gestureLayer = _anim.GetLayerIndex("Gestures");
             var upper = _anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
             var lower = _anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
@@ -555,6 +564,8 @@ namespace Silverhand.Body
             else if (_routine == null && !_busy && _posture == BodyStatePosture.Standing)
                 FaceUserWhenAround();
 
+            if (_meter != null && _meter.Level > 0.015f && Time.time > _hushUntil)
+                _voiceAt = Time.time;
             Stance(moving);
             Talk();
             Fidget(moving);
@@ -593,9 +604,7 @@ namespace Silverhand.Body
             _stanceWeight = Mathf.MoveTowards(_stanceWeight, standing ? 1f : 0f, Time.deltaTime / (standing ? 0.6f : 0.25f));
             _anim.SetLayerWeight(_stanceLayer, _stanceWeight);
 
-            if (_meter != null && _meter.Level > 0.015f && Time.time > _hushUntil)
-                _voiceAt = Time.time;
-            var talking = _talkClips.Count > 0 && Time.time - _voiceAt < talkHangover;
+            var talking = _talkClips.Count > 0 && Talking;
             var info = _anim.GetCurrentAnimatorStateInfo(_stanceLayer);
             var ending = !_anim.IsInTransition(_stanceLayer) && info.length * (1f - info.normalizedTime) < StanceFade + 0.2f;
             if (talking != _stanceTalking || ending)
@@ -609,7 +618,7 @@ namespace Silverhand.Body
                 _anim.CrossFadeInFixedTime(next, StanceFade, _stanceLayer, Random.Range(0f, 2f));
             }
 
-            _armsWeight = Mathf.MoveTowards(_armsWeight, talking ? 0f : quietArms, Time.deltaTime);
+            _armsWeight = Mathf.MoveTowards(_armsWeight, talking ? talkingArms : quietArms, Time.deltaTime);
             if (_armsLayer >= 0)
                 _anim.SetLayerWeight(_armsLayer, _armsWeight * _stanceWeight);
         }
@@ -641,16 +650,20 @@ namespace Silverhand.Body
             return true;
         }
 
+        /// <summary>She's in the middle of saying something: her voice has played within the last talkHangover
+        /// seconds, so the gaps between words don't count as stopping.</summary>
+        bool Talking => Time.time - _voiceAt < talkHangover;
+
         void Talk()
         {
             if (_talkingLayer < 0)
                 return;
-            var level = _meter != null ? _meter.Level : 0f;
             // Mixamo's talking clips are big, presenter-style arm waving: only a hint of them (0.6 was too much).
-            // Standing, the conversation mocap does her talking instead.
+            // Standing, the conversation mocap does her talking instead. It fades in and out over most of a second
+            // for a whole sentence: following her loudness, it pumped her chest and arms on every word (2026-10-22).
             var mocap = _stanceLayer >= 0 && _posture == BodyStatePosture.Standing;
-            var target = level > 0.015f && _posture != BodyStatePosture.Walking && !mocap ? 0.25f : 0f;
-            _talkWeight = Mathf.MoveTowards(_talkWeight, target, Time.deltaTime * (target > _talkWeight ? 3f : 1.2f));
+            var target = Talking && _posture != BodyStatePosture.Walking && !mocap ? 0.25f : 0f;
+            _talkWeight = Mathf.MoveTowards(_talkWeight, target, Time.deltaTime * 0.3f);
             _anim.SetLayerWeight(_talkingLayer, _talkWeight);
             // Talking clip 2 is the seated one (Editor/BodyAnimation.cs): her upper body talks the way she's sitting.
             _anim.SetFloat(TalkVariantId, _posture == BodyStatePosture.Sitting ? 1f : 0f, 0.3f, Time.deltaTime);

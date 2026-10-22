@@ -206,6 +206,160 @@ namespace Silverhand.Editor
         }
 
         /// <summary>
+        /// A strip of frames of one clip on her, close up (`make quest-strip CLIP=talk_00 FROM=2 STEP=0.1 FRAMES=8
+        /// PART=chest`), for what only shows over time: her chest moving with each word, her fingers curling. PART is
+        /// chest (front and side) or hands (right and left, each followed). It logs, per frame, how her chest and
+        /// upper chest are bent (degrees from the first frame) and how curled each finger is (degrees between each
+        /// knuckle bone and the next, summed). SILVERHAND_STRIP_ARMS and SILVERHAND_STRIP_FINGERS (0..1) blend her arms
+        /// and then her fingers toward the Mixamo idle, as the QuietArms and Fingers layers do in the headset.
+        /// Writes client-unity/Imports/Checks/strip.png.
+        /// </summary>
+        public static void Strip()
+        {
+            string Setting(string name, string fallback) => Environment.GetEnvironmentVariable($"SILVERHAND_STRIP_{name}") is { Length: > 0 } v ? v : fallback;
+            var clipName = Setting("CLIP", "talk_00");
+            var from = float.Parse(Setting("FROM", "2"), System.Globalization.CultureInfo.InvariantCulture);
+            var step = float.Parse(Setting("STEP", "0.1"), System.Globalization.CultureInfo.InvariantCulture);
+            var frames = int.Parse(Setting("FRAMES", "8"));
+            var part = Setting("PART", "chest");
+            var clip = AssetDatabase.FindAssets("t:AnimationClip", new[] { BodyAnimation.ClipDir, BodyAnimation.MocapDir })
+                .Select(AssetDatabase.GUIDToAssetPath).Distinct().SelectMany(AssetDatabase.LoadAllAssetsAtPath).OfType<AnimationClip>()
+                .FirstOrDefault(c => c.name == clipName) ?? throw new InvalidOperationException($"no clip {clipName}");
+
+            ShaderUtil.allowAsyncCompilation = false;
+            EditorSceneManager.OpenScene(SceneBuilder.ScenePath);
+            var her = UnityEngine.Object.FindFirstObjectByType<HumanoidBody>()?.gameObject
+                      ?? throw new InvalidOperationException("no humanoid her in the scene: make quest-scene first");
+            her.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            var animator = her.GetComponent<Animator>();
+            var baked = new GestureSpike.Baked(her);
+            var camera = new GameObject("Strip Camera").AddComponent<Camera>();
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(0.42f, 0.4f, 0.38f);
+            const int tile = 320;
+            var target = new RenderTexture(tile, tile, 24) { antiAliasing = 4 };
+            camera.targetTexture = target;
+            var sheet = part == "measure" ? null : new Texture2D(tile * frames, tile * 2, TextureFormat.RGB24, false);
+            var shot = new Texture2D(tile, tile, TextureFormat.RGB24, false);
+            Transform Bone(HumanBodyBones b) => animator.GetBoneTransform(b);
+            var chest = Bone(HumanBodyBones.Chest);
+            var upper = Bone(HumanBodyBones.UpperChest) ?? chest;
+            clip.SampleAnimation(her, from);
+            var chest0 = chest.localRotation;
+            var upper0 = upper.localRotation;
+            if (part == "measure")
+            {
+                MeasureTorso(clip, her, baked, upper, from, step, frames);
+                return;
+            }
+            var armsWeight = float.Parse(Setting("ARMS", "0"), System.Globalization.CultureInfo.InvariantCulture);
+            var fingersWeight = float.Parse(Setting("FINGERS", "0"), System.Globalization.CultureInfo.InvariantCulture);
+            var idle = AssetDatabase.LoadAllAssetsAtPath($"{BodyAnimation.ClipDir}/idle_breathing.fbx").OfType<AnimationClip>()
+                .First(c => !c.name.StartsWith("__preview__"));
+            var handler = new HumanPoseHandler(animator.avatar, her.transform);
+            for (var f = 0; f < frames; f++)
+            {
+                var t = from + f * step;
+                clip.SampleAnimation(her, t);
+                if (armsWeight > 0f || fingersWeight > 0f)
+                    BlendTowardIdle(her, handler, idle, t, armsWeight, fingersWeight);
+                baked.Bake();
+                var curls = new List<string>();
+                foreach (var side in new[] { "Left", "Right" })
+                    foreach (var finger in new[] { "Thumb", "Index", "Middle", "Ring", "Little" })
+                    {
+                        var joints = new[] { "Proximal", "Intermediate", "Distal" }
+                            .Select(j => Enum.TryParse<HumanBodyBones>($"{side}{finger}{j}", out var b) ? Bone(b) : null).ToArray();
+                        if (joints.Any(j => j == null))
+                            continue;
+                        var curl = Vector3.Angle(joints[1].position - joints[0].position, joints[2].position - joints[1].position)
+                                   + Vector3.Angle(joints[0].position - joints[0].parent.position, joints[1].position - joints[0].position);
+                        curls.Add($"{side[0]}{finger[0]}{curl:F0}");
+                    }
+                Debug.Log($"[Silverhand] strip {clipName} t={t:F2}: chest bent {Quaternion.Angle(chest0, chest.localRotation):F1} deg, " +
+                          $"upper chest {Quaternion.Angle(upper0, upper.localRotation):F1} deg; finger curl {string.Join(" ", curls)}");
+                var views = part == "hands"
+                    ? new[] { (Bone(HumanBodyBones.RightHand).position, her.transform.forward, 0.32f), (Bone(HumanBodyBones.LeftHand).position, her.transform.forward, 0.32f) }
+                    : new[] { (upper.position + Vector3.down * 0.05f, her.transform.forward, 0.6f), (upper.position + Vector3.down * 0.05f, her.transform.right, 0.6f) };
+                for (var v = 0; v < views.Length; v++)
+                {
+                    var (centre, from_, window) = views[v];
+                    camera.fieldOfView = 2f * Mathf.Atan(window / 2f / 0.9f) * Mathf.Rad2Deg;
+                    camera.transform.position = centre + from_ * 0.9f;
+                    camera.transform.LookAt(centre);
+                    camera.Render();
+                    camera.Render();
+                    RenderTexture.active = target;
+                    shot.ReadPixels(new Rect(0, 0, tile, tile), 0, 0);
+                    RenderTexture.active = null;
+                    sheet.SetPixels(f * tile, (1 - v) * tile, tile, tile, shot.GetPixels());
+                }
+            }
+            var path = Path.Combine(Path.GetFullPath(Path.Combine("Imports", "Checks")), "strip.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllBytes(path, sheet.EncodeToPNG());
+            Debug.Log($"[Silverhand] strip: {clipName} from {from:F2} s every {step:F2} s, {part} -> {path}");
+        }
+
+        /// <summary>The pose she's in, with her arm muscles (and fingers) blended toward the Mixamo idle's by
+        /// <paramref name="arms"/>, then her finger muscles by <paramref name="fingers"/>: the QuietArms and Fingers
+        /// layers' masked override, in muscle space as the Animator blends.</summary>
+        static void BlendTowardIdle(GameObject her, HumanPoseHandler handler, AnimationClip idle, float t, float arms, float fingers)
+        {
+            var pose = new HumanPose();
+            var rest = new HumanPose();
+            handler.GetHumanPose(ref pose);
+            idle.SampleAnimation(her, t % idle.length);
+            handler.GetHumanPose(ref rest);
+            for (var m = 0; m < pose.muscles.Length; m++)
+            {
+                var bone = (HumanBodyBones)HumanTrait.BoneFromMuscle(m);
+                var finger = bone is >= HumanBodyBones.LeftThumbProximal and <= HumanBodyBones.RightLittleDistal;
+                var arm = finger || bone is >= HumanBodyBones.LeftShoulder and <= HumanBodyBones.RightHand
+                    and not (HumanBodyBones.Jaw or HumanBodyBones.LeftEye or HumanBodyBones.RightEye);
+                if (arm)
+                    pose.muscles[m] = Mathf.Lerp(pose.muscles[m], rest.muscles[m], arms);
+                if (finger)
+                    pose.muscles[m] = Mathf.Lerp(pose.muscles[m], rest.muscles[m], fingers);
+            }
+            handler.SetHumanPose(ref pose);
+        }
+
+        /// <summary>How much the front of her torso deforms, frame by frame, measured in her upper chest's own frame
+        /// (so leaning and turning don't count): the mean and largest vertex movement from the first frame, over the
+        /// skin and shirt between her navel and collarbones that her spine, clavicles or neck mainly drive, plus how
+        /// much of that is along her chest's forward axis.</summary>
+        static void MeasureTorso(AnimationClip clip, GameObject her, GestureSpike.Baked baked, Transform upper, float from, float step, int frames)
+        {
+            baked.Bake();
+            var front = her.transform.forward;
+            var bones = baked.MainBones().ToArray();  // the torso only: not an arm or hand that happens to be in front of it
+            var picked = baked.WorldVertices().Select((p, i) => (p, i)).Where(v =>
+            {
+                var d = v.p - upper.position;
+                var torso = bones[v.i].StartsWith("spine") || bones[v.i].StartsWith("clavicle") || bones[v.i].StartsWith("neck");
+                return torso && Mathf.Abs(Vector3.Dot(d, her.transform.right)) < 0.18f && d.y is > -0.3f and < 0.06f && Vector3.Dot(d, front) > 0.04f;
+            }).Select(v => v.i).ToHashSet();
+            Vector3[] Local() => baked.WorldVertices().Where((_, i) => picked.Contains(i)).Select(upper.InverseTransformPoint).ToArray();
+            var first = Local();
+            var means = new List<float>();
+            for (var f = 0; f < frames; f++)
+            {
+                clip.SampleAnimation(her, from + f * step);
+                baked.Bake();
+                var now = Local();
+                var moved = now.Zip(first, (a, b) => (a - b).magnitude).ToArray();
+                var forward = now.Zip(first, (a, b) => upper.InverseTransformDirection(front) is var fw ? Vector3.Dot(a - b, fw) : 0f).ToArray();
+                means.Add(moved.Average());
+                Debug.Log($"[Silverhand] torso {clip.name} t={from + f * step:F2}: moved mean {moved.Average() * 1000:F1} mm, max {moved.Max() * 1000:F1} mm, " +
+                          $"forward mean {forward.Average() * 1000:+0.0;-0.0} mm");
+            }
+            var swings = means.Zip(means.Skip(1), (a, b) => Mathf.Abs(b - a)).ToArray();
+            Debug.Log($"[Silverhand] torso {clip.name}: {picked.Count} vertices; mean deformation {means.Average() * 1000:F1} mm, " +
+                      $"frame-to-frame change {swings.Average() * 1000:F2} mm (largest {swings.Max() * 1000:F1} mm)");
+        }
+
+        /// <summary>
         /// Her bone-level gestures (BoneGestures, protocol/motions.yaml) at their strokes, front and side, over her calm
         /// standing pose (`make quest-gestures`): neutral, then each one at the moment it lands on her word, plus a head
         /// shake's other way and a sigh letting go. Writes client-unity/Imports/Checks/gestures.png.

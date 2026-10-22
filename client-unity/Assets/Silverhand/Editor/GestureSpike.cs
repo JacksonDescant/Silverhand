@@ -123,7 +123,7 @@ namespace Silverhand.Editor
 
         /// <summary>Her skinned meshes as plain meshes, re-baked each frame: bones posed in edit mode aren't re-skinned
         /// in a render (PoseCheck does the same).</summary>
-        class Baked
+        internal class Baked
         {
             readonly List<(SkinnedMeshRenderer skin, Mesh mesh)> _parts = new();
 
@@ -138,6 +138,28 @@ namespace Silverhand.Editor
                     still.AddComponent<MeshRenderer>().sharedMaterials = skin.sharedMaterials;
                     skin.enabled = false;
                     _parts.Add((skin, mesh));
+                }
+            }
+
+            /// <summary>For every vertex (in WorldVertices' order), the name of the bone that weighs most on it.</summary>
+            public IEnumerable<string> MainBones()
+            {
+                foreach (var (skin, _) in _parts)
+                {
+                    var weights = skin.sharedMesh.boneWeights;
+                    foreach (var w in weights)
+                        yield return skin.bones[w.boneIndex0] is { } bone ? bone.name : "";
+                }
+            }
+
+            /// <summary>Every baked vertex, in world space, part by part (after Bake).</summary>
+            public IEnumerable<Vector3> WorldVertices()
+            {
+                foreach (var (skin, mesh) in _parts)
+                {
+                    var toWorld = skin.transform.localToWorldMatrix;
+                    foreach (var v in mesh.vertices)
+                        yield return toWorld.MultiplyPoint3x4(v);
                 }
             }
 

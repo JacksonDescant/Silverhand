@@ -1,4 +1,4 @@
-.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -71,6 +71,10 @@ quest-poses:  ## render her in a few frames of some clips (SILVERHAND_POSE_CLIPS
 
 quest-faces:  ## render her face as the headset resolves it (SILVERHAND_PPD=20) to client-unity/Imports/Checks/faces.png (docs/avatar-fidelity.md)
 	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Faces
+
+quest-strip:  ## frames of one clip on her, close up: CLIP=talk_00 FROM=2 STEP=0.1 FRAMES=8 PART=chest|hands -> client-unity/Imports/Checks/strip.png
+	SILVERHAND_STRIP_CLIP=$(CLIP) SILVERHAND_STRIP_FROM=$(FROM) SILVERHAND_STRIP_STEP=$(STEP) SILVERHAND_STRIP_FRAMES=$(FRAMES) SILVERHAND_STRIP_PART=$(PART) \
+	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Strip
 
 quest-gestures:  ## render her bone-level gestures at their peaks to client-unity/Imports/Checks/gestures.png (docs/animations.md)
 	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Gestures
