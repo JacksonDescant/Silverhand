@@ -46,7 +46,7 @@ avatar intents   ◀─── data channel (JSON) ─────────  I
 Orchestration: **Pipecat** (Python).
 Transport:
 - **Browser dev client (M2–M4):** Pipecat **SmallWebRTC** with Pipecat's prebuilt client in Chrome, which provides echo cancellation.
-- **Headset:** LiveKit Unity SDK plus Pipecat `LiveKitTransport` and a local `livekit-server` (`make livekit`, `make headset`). It passed the headset check on 2026-10-16 (`docs/transport-spike.md`). Pipecat has no Unity SDK, and `com.unity.webrtc` is deprecated.
+- **Headset:** LiveKit Unity SDK plus Pipecat `LiveKitTransport` and a local `livekit-server` (`make livekit`, `make headset`; `make up` restarts the brain, LiveKit and the bot together in one terminal). It passed the headset check on 2026-10-16 (`docs/transport-spike.md`). Pipecat has no Unity SDK, and `com.unity.webrtc` is deprecated.
 
 ## Model choices (verify before installing)
 

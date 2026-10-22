@@ -1,4 +1,4 @@
-.PHONY: setup models server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -22,6 +22,9 @@ models:  ## download every configured model (brains, MiniCPM-o senses) into mode
 
 check:  ## print machine + environment facts
 	uv run python -m scripts.check_env
+
+up:  ## (re)start everything she needs on this Mac in one terminal: brain, LiveKit, then her voice bot; Ctrl-C stops all. BRAIN=fast|dense
+	@BRAIN=$(BRAIN) scripts/up.sh
 
 server:  ## brain LLM server; leave it running in its own terminal. BRAIN=fast|dense picks the profile
 	uv run python -m scripts.run_brain $(if $(BRAIN),--profile $(BRAIN))
