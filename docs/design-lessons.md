@@ -61,6 +61,13 @@ headset.
 *Lesson (provisional):* a gesture's meaning is in its timing and its target. Who decides it (her, not the user) is
 what makes it hers.
 
+**A speaker's rest isn't a listener's rest (2026-10-22).** With real conversation mocap and her chest fixed, she
+still "holds her arms up much too often and moves them around whether she's talking or not". The recorded speaker
+holds her hands up in front of her the whole time, even in her calmest stretches: a presenter's resting position, not
+someone hanging out in a room. Her arms now rest at her sides and come up for some of her phrases.
+*Lesson:* for an always-present agent, most of the time is spent not talking, so the idle pose sets the impression.
+Mocap of people performing for a recording is never truly idle.
+
 ## Visual fidelity
 
 **More detail doesn't buy presence on its own (2026-10-17).** On the Quest, her MetaHuman lost detail
@@ -72,3 +79,7 @@ recorded expressions, synced with her body (untested).
 **Small artefacts carry weight (2026-10-17).** Pink scalp showing through sparse hair cards was enough to make her
 look fake. Denser cards and darkening the scalp under the hair fixed it.
 *Lesson:* on a headset, the eye goes to the boundaries: hairline, eyes, mouth.
+
+**Hands read as deformed from a single joint (2026-10-22).** Her thumbs "pushed in" made her hands look deformed,
+though only one joint per thumb was wrong: the relaxed pose borrowed from Mixamo retargeted past the thumb's range.
+*Lesson:* hands are read as a whole shape. A borrowed pose needs checking on this body, at this joint.

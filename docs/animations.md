@@ -69,9 +69,20 @@ word-level TextGrid and the audio). They live in `client-unity/Imports/Mocap/BEA
 
 At runtime `HumanoidBody` fades the Stance layer in whenever she stands still (out for walking, turning, sitting and
 leaning) and crossfades over 1 s from clip to clip: a calm one while she's quiet, a talking one while her voice
-plays, another of the same kind before each ends. While she's quiet a **QuietArms** layer pulls her arms 40% of the
-way toward Mixamo's resting pose (`quietArms`), since even the calm stretches gesture some. Gaze IK and the
-gesture clips play on top.
+plays, another of the same kind before each ends. Sophie holds her hands up in front of her nearly all the time,
+even in the calm clips (`make quest-arms`: her wrists 20-25 cm above her hips in every clip), which read as "arms up
+much too often, moving whether she's talking or not" (2026-10-22). So a **QuietArms** layer settles her arms toward
+Mixamo's resting pose: 90% while she's quiet (`quietArms`) and 80% while she talks (`talkingArms`), except while she
+gestures (`gesturingArms`, 35%). She gestures with half the phrases she starts (her voice after a pause of about half
+a second, `gestureChance`), for 1.2-3 s: her hands come up in about a third of a second and settle over most of one,
+and her wrists sit at her hips at rest, 12 cm above them gesturing. Gaze IK and the gesture clips play on top.
+
+Her fingers hold a relaxed pose 75% over the mocap's (a **Fingers** layer; BEAT's finger capture splays and
+hyper-extends them): `RelaxedHands.anim`, made by `BodyAnimation.RelaxedHands` from a table of finger muscles (fingers
+gently curled, a little more toward the little finger, the thumb along the index finger). It used to be the Mixamo
+idle's hands, which retarget onto her with the thumb's first joint at -1.8 and -2.6 (its range is -1 to 1): her thumbs
+folded flat into her palms. `make quest-strip PART=hands WINDOW=0.2` with `SILVERHAND_STRIP_ARMS=0.9
+SILVERHAND_STRIP_FINGERS=0.75` renders her hands as they play.
 
 `make quest-poses` renders her in a few frames of any clips to `client-unity/Imports/Checks/poses.png`
 (`SILVERHAND_POSE_CLIPS=talk_02,calm_07@0.4/2.4/4.2/7.3` picks clips and, optionally, the seconds), so a clip can be

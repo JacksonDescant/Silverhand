@@ -1,4 +1,4 @@
-.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-clothes quest-hands quest-mouth quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-clothes quest-arms quest-hands quest-mouth quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -75,6 +75,9 @@ quest-faces:  ## render her face as the headset resolves it (SILVERHAND_PPD=20) 
 quest-clothes:  ## her shirt and shorts at the headset's resolution and close up (NAME=clothes-before) -> client-unity/Imports/Checks/clothes.png
 	SILVERHAND_CHECK_NAME=$(or $(NAME),clothes) $(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Clothes
 
+quest-arms:  ## how much her arms are up and moving in each conversation clip, at a few QuietArms weights (ARMS=0,0.4,0.6,0.85)
+	SILVERHAND_ARMS=$(ARMS) $(UNITY_BATCH) -executeMethod Silverhand.Editor.PoseCheck.Arms
+
 quest-hands:  ## her hands relaxed, in a fist, and turned palm down and up -> client-unity/Imports/Checks/hands.png
 	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Hands
 
@@ -83,8 +86,8 @@ quest-mouth:  ## her lips on her recorded replies, before and after lip-sync (se
 	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Mouth
 	uv run python -m scripts.mouth_check --video
 
-quest-strip:  ## frames of one clip on her, close up: CLIP=talk_00 FROM=2 STEP=0.1 FRAMES=8 PART=chest|hands -> client-unity/Imports/Checks/strip.png
-	SILVERHAND_STRIP_CLIP=$(CLIP) SILVERHAND_STRIP_FROM=$(FROM) SILVERHAND_STRIP_STEP=$(STEP) SILVERHAND_STRIP_FRAMES=$(FRAMES) SILVERHAND_STRIP_PART=$(PART) \
+quest-strip:  ## frames of one clip on her, close up: CLIP=talk_00 FROM=2 STEP=0.1 FRAMES=8 PART=chest|hands WINDOW=0.32 (m, hands) -> client-unity/Imports/Checks/strip.png
+	SILVERHAND_STRIP_CLIP=$(CLIP) SILVERHAND_STRIP_FROM=$(FROM) SILVERHAND_STRIP_STEP=$(STEP) SILVERHAND_STRIP_FRAMES=$(FRAMES) SILVERHAND_STRIP_PART=$(PART) SILVERHAND_STRIP_WINDOW=$(WINDOW) \
 	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Strip
 
 quest-gestures:  ## render her bone-level gestures at their peaks to client-unity/Imports/Checks/gestures.png (docs/animations.md)

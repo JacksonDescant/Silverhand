@@ -20,8 +20,8 @@ namespace Silverhand.Editor
     ///    scripts/blender/beat_clips.py), as in-place Humanoid clips;
     /// 4. builds Body.controller: locomotion, sitting, leaning, turns and idle fidgets on the base layer; the
     ///    mocap on a full-body Stance layer while she stands (HumanoidBody crossfades its clips), with a QuietArms
-    ///    layer that settles her arms (more while she's quiet, some while she talks); a Fingers layer that keeps her
-    ///    hands relaxed; talking on an upper-body layer; her arm-clip gestures
+    ///    layer that settles her arms (nearly all the way while she's quiet and between gestures); a Fingers layer that
+    ///    keeps her hands relaxed (RelaxedHands); talking on an upper-body layer; her arm-clip gestures
     ///    (protocol/motions.yaml) on a right-arm Gestures layer, each run by its phases and aimed by IK from
     ///    HumanoidBody. A missing clip just leaves its state out.
     /// HumanoidBody (runtime) drives the parameters, layers and state names used here.
@@ -430,27 +430,64 @@ namespace Silverhand.Editor
                     sm.defaultState = state;
             }
 
-            // Even the calmest stretches of a conversation gesture some: while she's quiet her arms settle part way
-            // toward the resting pose.
+            // The speaker in the mocap holds her hands up in front of her nearly all the time, even in its calmest
+            // stretches (`make quest-arms`): her arms settle toward the resting pose, nearly all the way while she's
+            // quiet and between the gestures of what she says (HumanoidBody). Her fingers are the Fingers layer's.
             var arms = AddMaskedLayer(controller, "QuietArms", Mask(ArmsMaskPath, part => part is AvatarMaskBodyPart.LeftArm
-                or AvatarMaskBodyPart.RightArm or AvatarMaskBodyPart.LeftFingers or AvatarMaskBodyPart.RightFingers), 0f);
+                or AvatarMaskBodyPart.RightArm), 0f);
             var armsMachine = controller.layers[arms].stateMachine;
             var rest = armsMachine.AddState("Rest");
             rest.motion = clips["idle_breathing"];
             armsMachine.defaultState = rest;
         }
 
-        /// <summary>Her fingers in a relaxed pose (the Mixamo idle's hands) over everything below it: the conversation
-        /// mocap's finger capture splays and hyper-extends them. HumanoidBody sets how much (relaxedFingers); the
-        /// Gestures layer above still shapes her right hand for a wave or a point.</summary>
+        /// <summary>Her fingers in a relaxed pose (RelaxedHands) over everything below it: the conversation mocap's
+        /// finger capture splays and hyper-extends them. HumanoidBody sets how much (relaxedFingers); the Gestures layer
+        /// above still shapes her right hand for a wave or a point.</summary>
         static void FingersLayer(AnimatorController controller, Dictionary<string, AnimationClip> clips)
         {
             var index = AddMaskedLayer(controller, "Fingers", Mask(FingersMaskPath, part => part is AvatarMaskBodyPart.LeftFingers
                 or AvatarMaskBodyPart.RightFingers), 0.75f);
             var sm = controller.layers[index].stateMachine;
             var rest = sm.AddState("Relaxed");
-            rest.motion = clips["idle_breathing"];
+            rest.motion = RelaxedHands();
             sm.defaultState = rest;
+        }
+
+        // A relaxed hand, as humanoid finger muscles (negative curls): fingers gently curled, a little more from index
+        // to little finger, the thumb resting along the index finger. It was the Mixamo idle's hands, which retarget
+        // onto her with the thumb's first joint at -1.8 and -2.6, far past its range: her thumbs folded flat into her
+        // palms (2026-10-22).
+        internal static readonly Dictionary<string, float> Relaxed = new()
+        {
+            ["Thumb.1 Stretched"] = -1.4f, ["Thumb.Spread"] = 0.3f, ["Thumb.2 Stretched"] = 0.3f, ["Thumb.3 Stretched"] = 0.4f,
+            ["Index.1 Stretched"] = 0.1f, ["Index.Spread"] = -0.2f, ["Index.2 Stretched"] = 0f, ["Index.3 Stretched"] = 0.1f,
+            ["Middle.1 Stretched"] = 0f, ["Middle.Spread"] = -0.2f, ["Middle.2 Stretched"] = -0.1f, ["Middle.3 Stretched"] = 0.05f,
+            ["Ring.1 Stretched"] = -0.1f, ["Ring.Spread"] = -0.2f, ["Ring.2 Stretched"] = -0.15f, ["Ring.3 Stretched"] = 0f,
+            ["Little.1 Stretched"] = -0.15f, ["Little.Spread"] = 0f, ["Little.2 Stretched"] = -0.2f, ["Little.3 Stretched"] = 0f,
+        };
+
+        public const string RelaxedHandsPath = "Assets/Silverhand/Animations/RelaxedHands.anim";
+
+        /// <summary>Her relaxed hands as a one-pose humanoid clip (both hands alike), made fresh on every build.</summary>
+        public static AnimationClip RelaxedHands()
+        {
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(RelaxedHandsPath);
+            if (clip == null)
+            {
+                clip = new AnimationClip();
+                AssetDatabase.CreateAsset(clip, RelaxedHandsPath);
+            }
+            clip.ClearCurves();
+            foreach (var side in new[] { "LeftHand", "RightHand" })
+                foreach (var (muscle, value) in Relaxed)
+                    AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), $"{side}.{muscle}"),
+                        AnimationCurve.Constant(0f, 1f, value));
+            var settings = AnimationUtility.GetAnimationClipSettings(clip);
+            settings.loopTime = true;
+            AnimationUtility.SetAnimationClipSettings(clip, settings);
+            EditorUtility.SetDirty(clip);
+            return clip;
         }
 
         static void TalkingLayer(AnimatorController controller, Dictionary<string, AnimationClip> clips, AvatarMask mask)

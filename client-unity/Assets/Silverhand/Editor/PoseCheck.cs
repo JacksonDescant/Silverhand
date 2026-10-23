@@ -206,6 +206,64 @@ namespace Silverhand.Editor
         }
 
         /// <summary>
+        /// How much her arms are up and moving in each conversation clip (`make quest-arms`): for every calm_* and
+        /// talk_* clip, sampled at 10 fps with her arms settled part way toward the resting pose (SILVERHAND_ARMS,
+        /// comma-separated weights, default 0,0.4,0.6,0.85, as the QuietArms layer does), the share of time either
+        /// wrist is above her hips (forearm lifted), the mean height of her wrists against her hips, and how fast they
+        /// move. Logs one line per clip and weight.
+        /// </summary>
+        public static void Arms()
+        {
+            var weights = (Environment.GetEnvironmentVariable("SILVERHAND_ARMS") is { Length: > 0 } list ? list : "0,0.4,0.6,0.85").Split(',')
+                .Select(w => float.Parse(w, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            EditorSceneManager.OpenScene(SceneBuilder.ScenePath);
+            var her = UnityEngine.Object.FindFirstObjectByType<HumanoidBody>()?.gameObject
+                      ?? throw new InvalidOperationException("no humanoid her in the scene: make quest-scene first");
+            her.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            var animator = her.GetComponent<Animator>();
+            var handler = new HumanPoseHandler(animator.avatar, her.transform);
+            var idle = AssetDatabase.LoadAllAssetsAtPath($"{BodyAnimation.ClipDir}/idle_breathing.fbx").OfType<AnimationClip>()
+                .First(c => !c.name.StartsWith("__preview__"));
+            var clips = AssetDatabase.FindAssets("t:AnimationClip", new[] { BodyAnimation.MocapDir })
+                .Select(AssetDatabase.GUIDToAssetPath).Distinct().SelectMany(AssetDatabase.LoadAllAssetsAtPath).OfType<AnimationClip>()
+                .Where(c => c.name.StartsWith("calm_") || c.name.StartsWith("talk_")).GroupBy(c => c.name).Select(g => g.First())
+                .OrderBy(c => c.name).ToList();
+            var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            var wrists = new[] { animator.GetBoneTransform(HumanBodyBones.LeftHand), animator.GetBoneTransform(HumanBodyBones.RightHand) };
+            foreach (var clip in clips)
+            {
+                var parts = new List<string>();
+                foreach (var weight in weights)
+                {
+                    int frames = 0, raised = 0;
+                    float height = 0f, speed = 0f;
+                    var last = new Vector3[2];
+                    for (var t = 0f; t < clip.length; t += 0.1f, frames++)
+                    {
+                        clip.SampleAnimation(her, t);
+                        if (weight > 0f)
+                            BlendTowardIdle(her, handler, idle, t, weight, 0f);
+                        var up = false;
+                        for (var w = 0; w < 2; w++)
+                        {
+                            var local = hips.InverseTransformPoint(wrists[w].position);
+                            var above = wrists[w].position.y - hips.position.y;
+                            up |= above > 0f;
+                            height += above / 2f;
+                            if (frames > 0)
+                                speed += Vector3.Distance(local, last[w]) / 0.1f / 2f;
+                            last[w] = local;
+                        }
+                        raised += up ? 1 : 0;
+                    }
+                    parts.Add($"arms {weight:F2}: up {100f * raised / frames:F0}%, wrists {100f * height / frames:F0} cm, " +
+                              $"{100f * speed / Mathf.Max(1, frames - 1):F0} cm/s");
+                }
+                Debug.Log($"[Silverhand] arms {clip.name} ({clip.length:F1} s): {string.Join(" | ", parts)}");
+            }
+        }
+
+        /// <summary>
         /// Her shirt and shorts (`make quest-clothes`, docs/avatar-fidelity.md), standing in the built scene with its
         /// lighting: columns from the front at 2 m and 1 m, from three-quarters and from behind at 1 m, and the shirt's
         /// hem close up at 0.5 m; rows lit from behind the viewer at the headset's pixels per degree (SILVERHAND_PPD,
@@ -330,6 +388,7 @@ namespace Silverhand.Editor
                 idle.SampleAnimation(her, 0.5f);
                 var pose = new HumanPose();
                 handler.GetHumanPose(ref pose);
+                RelaxHands(ref pose);
                 // Her left arm forward at chest height, so the hand is clear of her body.
                 Set(ref pose, "Left Arm Down-Up", 0.1f);
                 Set(ref pose, "Left Arm Front-Back", 0.6f);
@@ -531,6 +590,8 @@ namespace Silverhand.Editor
             var sheet = part == "measure" ? null : new Texture2D(tile * frames, tile * 2, TextureFormat.RGB24, false);
             var shot = new Texture2D(tile, tile, TextureFormat.RGB24, false);
             Transform Bone(HumanBodyBones b) => animator.GetBoneTransform(b);
+            Vector3 Palm(string side) => (Bone(Enum.Parse<HumanBodyBones>($"{side}Hand")).position
+                                          + Bone(Enum.Parse<HumanBodyBones>($"{side}MiddleProximal")).position) / 2f;
             var chest = Bone(HumanBodyBones.Chest);
             var upper = Bone(HumanBodyBones.UpperChest) ?? chest;
             clip.SampleAnimation(her, from);
@@ -543,6 +604,7 @@ namespace Silverhand.Editor
             }
             var armsWeight = float.Parse(Setting("ARMS", "0"), System.Globalization.CultureInfo.InvariantCulture);
             var fingersWeight = float.Parse(Setting("FINGERS", "0"), System.Globalization.CultureInfo.InvariantCulture);
+            var handWindow = float.Parse(Setting("WINDOW", "0.32"), System.Globalization.CultureInfo.InvariantCulture);
             var idle = AssetDatabase.LoadAllAssetsAtPath($"{BodyAnimation.ClipDir}/idle_breathing.fbx").OfType<AnimationClip>()
                 .First(c => !c.name.StartsWith("__preview__"));
             var handler = new HumanPoseHandler(animator.avatar, her.transform);
@@ -568,7 +630,7 @@ namespace Silverhand.Editor
                 Debug.Log($"[Silverhand] strip {clipName} t={t:F2}: chest bent {Quaternion.Angle(chest0, chest.localRotation):F1} deg, " +
                           $"upper chest {Quaternion.Angle(upper0, upper.localRotation):F1} deg; finger curl {string.Join(" ", curls)}");
                 var views = part == "hands"
-                    ? new[] { (Bone(HumanBodyBones.RightHand).position, her.transform.forward, 0.32f), (Bone(HumanBodyBones.LeftHand).position, her.transform.forward, 0.32f) }
+                    ? new[] { (Palm("Right"), her.transform.forward, handWindow), (Palm("Left"), her.transform.forward, handWindow) }
                     : new[] { (upper.position + Vector3.down * 0.05f, her.transform.forward, 0.6f), (upper.position + Vector3.down * 0.05f, her.transform.right, 0.6f) };
                 for (var v = 0; v < views.Length; v++)
                 {
@@ -600,11 +662,12 @@ namespace Silverhand.Editor
             handler.GetHumanPose(ref pose);
             idle.SampleAnimation(her, t % idle.length);
             handler.GetHumanPose(ref rest);
+            RelaxHands(ref rest);
             for (var m = 0; m < pose.muscles.Length; m++)
             {
                 var bone = (HumanBodyBones)HumanTrait.BoneFromMuscle(m);
                 var finger = bone is >= HumanBodyBones.LeftThumbProximal and <= HumanBodyBones.RightLittleDistal;
-                var arm = finger || bone is >= HumanBodyBones.LeftShoulder and <= HumanBodyBones.RightHand
+                var arm = bone is >= HumanBodyBones.LeftShoulder and <= HumanBodyBones.RightHand
                     and not (HumanBodyBones.Jaw or HumanBodyBones.LeftEye or HumanBodyBones.RightEye);
                 if (arm)
                     pose.muscles[m] = Mathf.Lerp(pose.muscles[m], rest.muscles[m], arms);
@@ -612,6 +675,14 @@ namespace Silverhand.Editor
                     pose.muscles[m] = Mathf.Lerp(pose.muscles[m], rest.muscles[m], fingers);
             }
             handler.SetHumanPose(ref pose);
+        }
+
+        /// <summary>Both hands in the Fingers layer's relaxed pose (BodyAnimation.RelaxedHands).</summary>
+        static void RelaxHands(ref HumanPose pose)
+        {
+            foreach (var side in new[] { "Left", "Right" })
+                foreach (var (muscle, value) in BodyAnimation.Relaxed)
+                    pose.muscles[Array.IndexOf(HumanTrait.MuscleName, $"{side} {muscle.Replace('.', ' ')}")] = value;
         }
 
         /// <summary>How much the front of her torso deforms, frame by frame, measured in her upper chest's own frame

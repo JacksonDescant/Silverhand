@@ -143,6 +143,10 @@ The user saw her hands "folded in on themselves". Two causes were candidates:
   the turn but thinned the forearm. No visible gain for four more bones and a script, so it was reverted. Unity's
   humanoid already splits a forearm turn between elbow and wrist.
 
+After the next headset test her thumbs were still "pushed in". The relaxed pose was the cause: the Mixamo idle's
+hands retarget onto her with each thumb's first joint far past its range, folding it into the palm. Her relaxed hand
+is now her own set of finger muscles (`BodyAnimation.RelaxedHands`, docs/animations.md).
+
 ## Plan
 
 In order of what the baseline shows. Each step gets a new `make quest-faces` and `make quest-perf` run, added

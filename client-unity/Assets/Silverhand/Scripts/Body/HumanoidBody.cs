@@ -23,7 +23,8 @@ namespace Silverhand.Body
     ///   at once.
     /// Between intents: she turns to face the user when they've moved round her. Standing, her body is real
     /// conversation mocap (the Stance layer): calm clips while she listens or idles, talking clips while her
-    /// voice is playing, crossfaded one into the next. Without the mocap she shifts her weight now and then and
+    /// voice is playing, crossfaded one into the next, with her arms resting (QuietArms) except for the gestures of
+    /// some of the phrases she says. Without the mocap she shifts her weight now and then and
     /// moves her upper body while she talks (from her voice's loudness).
     /// Reports body_state (5 Hz and on change) and intent_status. Animator parameters come from
     /// Editor/BodyAnimation.cs.
@@ -44,11 +45,15 @@ namespace Silverhand.Body
         [SerializeField] float seatApproach = 0.55f;
         [Tooltip("Turn to face the user when they're further than this off her front, while she's idle.")]
         [SerializeField] float faceUserBeyondDegrees = 55f;
-        [Tooltip("While she's quiet, how far her arms settle from the mocap toward a resting pose (0..1).")]
-        [SerializeField] float quietArms = 0.4f;
-        [Tooltip("While she talks, how far her arms settle toward the resting pose: the conversation mocap's speaker " +
-                 "gestures bigger than she should (0..1).")]
-        [SerializeField] float talkingArms = 0.35f;
+        [Tooltip("While she's quiet, how far her arms settle from the mocap toward a resting pose (0..1). The mocap's " +
+                 "speaker holds her hands up in front of her nearly all the time.")]
+        [SerializeField] float quietArms = 0.9f;
+        [Tooltip("While she talks, how far her arms rest toward the resting pose between gestures (0..1).")]
+        [SerializeField] float talkingArms = 0.8f;
+        [Tooltip("How far they stay toward it while she gestures: the mocap's speaker gestures bigger than she should (0..1).")]
+        [SerializeField] float gesturingArms = 0.35f;
+        [Tooltip("The chance that she gestures with a phrase she starts (her voice after a pause), for a second or few.")]
+        [SerializeField, Range(0f, 1f)] float gestureChance = 0.5f;
         [Tooltip("How far her fingers hold a relaxed pose over the mocap, whose finger capture splays and hyper-extends " +
                  "them (0..1). A wave or a point still shapes her right hand.")]
         [SerializeField] float relaxedFingers = 0.75f;
@@ -56,6 +61,7 @@ namespace Silverhand.Body
         [SerializeField] float talkHangover = 1.2f;
 
         const float StanceFade = 1f;
+        const float PhrasePause = 0.25f;  // a pause in her voice this long, and what follows is a new phrase
 
         // A relaxed indoor walk is ~1 m/s; slower than ~0.7 the walk clip has to play in slow motion.
         static readonly Dictionary<string, float> Speeds = new() { ["slow"] = 0.7f, ["normal"] = 1.0f, ["brisk"] = 1.3f };
@@ -79,6 +85,7 @@ namespace Silverhand.Body
         bool _stanceTalking;
         int _stanceClip;
         float _voiceAt = -100f;
+        float _quietFor, _gestureUntil;  // her voice's current pause; when the gestures of what she's saying end
 
         Intent _locomotion;
         Coroutine _routine;
@@ -309,6 +316,7 @@ namespace Silverhand.Body
             _aim = null;
             _gestureLookUntil = 0f;
             _voiceAt = -100f;
+            _gestureUntil = 0f;
             _hushUntil = Time.time + 0.5f;
             Debug.Log("[Silverhand] cut off: gestures let go, body back to listening");
         }
@@ -565,7 +573,13 @@ namespace Silverhand.Body
                 FaceUserWhenAround();
 
             if (_meter != null && _meter.Level > 0.015f && Time.time > _hushUntil)
+            {
+                // A phrase starts (her voice after a pause): she may gesture with it, as people do, then her hands rest.
+                if (_quietFor > PhrasePause && Time.time > _gestureUntil + 1.5f && Random.value < gestureChance)
+                    _gestureUntil = Time.time + Random.Range(1.2f, 3f);
                 _voiceAt = Time.time;
+            }
+            _quietFor = _meter != null && _meter.Level < 0.008f ? _quietFor + Time.deltaTime : 0f;
             Stance(moving);
             Talk();
             Fidget(moving);
@@ -618,7 +632,9 @@ namespace Silverhand.Body
                 _anim.CrossFadeInFixedTime(next, StanceFade, _stanceLayer, Random.Range(0f, 2f));
             }
 
-            _armsWeight = Mathf.MoveTowards(_armsWeight, talking ? talkingArms : quietArms, Time.deltaTime);
+            // Her hands come up for a gesture in about a third of a second and settle back over most of one.
+            var arms = !talking ? quietArms : Time.time < _gestureUntil ? gesturingArms : talkingArms;
+            _armsWeight = Mathf.MoveTowards(_armsWeight, arms, Time.deltaTime * (arms < _armsWeight ? 1.4f : 0.7f));
             if (_armsLayer >= 0)
                 _anim.SetLayerWeight(_armsLayer, _armsWeight * _stanceWeight);
         }
