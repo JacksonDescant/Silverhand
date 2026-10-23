@@ -1,4 +1,4 @@
-.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-hands quest-mouth quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-clothes quest-hands quest-mouth quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -72,6 +72,9 @@ quest-poses:  ## render her in a few frames of some clips (SILVERHAND_POSE_CLIPS
 quest-faces:  ## render her face as the headset resolves it (SILVERHAND_PPD=20) to client-unity/Imports/Checks/faces.png (docs/avatar-fidelity.md)
 	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Faces
 
+quest-clothes:  ## her shirt and shorts at the headset's resolution and close up (NAME=clothes-before) -> client-unity/Imports/Checks/clothes.png
+	SILVERHAND_CHECK_NAME=$(or $(NAME),clothes) $(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Clothes
+
 quest-hands:  ## her hands relaxed, in a fist, and turned palm down and up -> client-unity/Imports/Checks/hands.png
 	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Hands
 
@@ -90,7 +93,11 @@ quest-gestures:  ## render her bone-level gestures at their peaks to client-unit
 quest-perf:  ## measure her frame cost on the headset for SECS seconds (default 90) while you look at her and talk (docs/avatar-fidelity.md)
 	uv run python -m scripts.quest_perf --secs $(or $(SECS),90) $(if $(LABEL),--label $(LABEL))
 
-quest-her:  ## bake + assemble her MetaHuman (docs/avatar-pipeline.md) and import it into Unity; then make quest-scene
+CLOTHES = client-unity/Imports/MetaHuman/Baked/clothes
+$(CLOTHES)/clothes.json: client-unity/Imports/MetaHuman/Meshes/SilverhandAvatar.fbx scripts/blender/bake_clothes.py
+	blender -b --factory-startup -P scripts/blender/bake_clothes.py
+
+quest-her: $(CLOTHES)/clothes.json  ## bake + assemble her MetaHuman (docs/avatar-pipeline.md) and import it into Unity; then make quest-scene
 	uv run python -m scripts.avatar.bake_face
 	blender -b --factory-startup -P scripts/blender/build_avatar.py
 	uv run python -m scripts.avatar.prepare_textures

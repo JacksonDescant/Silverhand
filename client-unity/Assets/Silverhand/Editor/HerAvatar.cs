@@ -23,7 +23,7 @@ namespace Silverhand.Editor
 
         struct Part
         {
-            public string BaseMap, Normal, MetallicSmoothness;
+            public string BaseMap, Normal, MetallicSmoothness, Occlusion;
             public Color Color;
             public float Smoothness;
             public float Cutoff;  // > 0: alpha-clipped and two-sided
@@ -54,8 +54,10 @@ namespace Silverhand.Editor
                 BaseMap = "Her_Brows_Cards", Cutoff = 0.3f,  // brows lie on her skin: little shading, little sheen
                 Strands = new Strands { Root = new Color(0.13f, 0.095f, 0.075f), Tip = new Color(0.19f, 0.14f, 0.11f), RootShade = 0.8f, Highlight = 0.3f },
             },
-            ["Shirt"] = new Part { Color = new Color(0.92f, 0.92f, 0.9f), Smoothness = 0.2f },
-            ["Shorts"] = new Part { Color = new Color(0.86f, 0.86f, 0.84f), Smoothness = 0.2f },
+            // Cotton jersey: matte. Their colours, folds, seams and grain are in the maps (scripts/blender/bake_clothes.py,
+            // then prepare_textures.py).
+            ["Shirt"] = new Part { BaseMap = "Her_Shirt_BaseColor", Normal = "Her_Shirt_Normal", Occlusion = "Her_Shirt_Occlusion", Color = Color.white, Smoothness = 0.15f },
+            ["Shorts"] = new Part { BaseMap = "Her_Shorts_BaseColor", Normal = "Her_Shorts_Normal", Occlusion = "Her_Shorts_Occlusion", Color = Color.white, Smoothness = 0.15f },
         };
 
         public static bool Present => File.Exists(Model);
@@ -120,8 +122,10 @@ namespace Silverhand.Editor
                 importer.maxTextureSize = 2048;
                 // Her face and body maps at ASTC 4x4 (8 bits a texel, near the source): the headset had memory and GPU
                 // to spare, and her skin is what you look at. Her hair's per-strand data too, or 6x6 blocks smear it
-                // across strands. The rest at 6x6.
-                var skin = name.StartsWith("Her_Face_") || name.StartsWith("Her_Body_") || name.EndsWith("_Cards");
+                // across strands, and her clothes' normals, whose seams are a few texels wide. The rest at 6x6.
+                var clothes = name.StartsWith("Her_Shirt_") || name.StartsWith("Her_Shorts_");
+                var skin = name.StartsWith("Her_Face_") || name.StartsWith("Her_Body_") || name.EndsWith("_Cards")
+                    || clothes && name.EndsWith("_Normal");
                 importer.SetPlatformTextureSettings(new TextureImporterPlatformSettings
                 {
                     name = "Android", overridden = true, maxTextureSize = 2048,
@@ -173,6 +177,9 @@ namespace Silverhand.Editor
                 Keyword(m, "_METALLICSPECGLOSSMAP", part.MetallicSmoothness != null);
                 m.SetTexture("_MetallicGlossMap", Load(part.MetallicSmoothness));
                 m.SetFloat("_SmoothnessTextureChannel", 0f);  // smoothness from the metallic map's alpha
+                Keyword(m, "_OCCLUSIONMAP", part.Occlusion != null);
+                m.SetTexture("_OcclusionMap", Load(part.Occlusion));
+                m.SetFloat("_OcclusionStrength", 1f);
                 var clipped = part.Cutoff > 0f;
                 m.SetFloat("_AlphaClip", clipped ? 1f : 0f);
                 m.SetFloat("_Cutoff", part.Cutoff);

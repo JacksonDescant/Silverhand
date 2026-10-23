@@ -102,6 +102,32 @@ The user still found her hair "very low quality".
 by her parting no longer shows in the three-quarter view. Still very dark; lighting from the room (plan step 3) will
 matter. Frame cost not yet measured in the headset (`make quest-perf`).
 
+## Step 4: her shirt and shorts (2026-10-22)
+
+The user found her clothes "very low quality": flat white geometry with no texture, because Epic's export has none
+for the outfit and even its most detailed shirt is smooth. Done in Blender, no Unreal:
+- **Folds:** `scripts/blender/bake_clothes.py` drapes the detailed garments (SkeletalMesh_LOD0) on her with Blender's
+  cloth simulation and bakes the result as a normal map onto the ones she wears (LOD1). Hung freely from the shoulders
+  and waistband, they exploded (the export's 24 panels are separate pieces until their seams are welded) and then
+  fell off her like sacks: the export cut her torso away under the shirt, so there was nothing to rest on. Held
+  softly to their fit instead (looser towards the hems) and 2.5% larger, the surplus buckles into soft folds; the
+  fabric moves 1 mm (median), 11 mm at most.
+- **Seams and hems** from the garments' own construction: the seams are where the panels' copies of a vertex coincide;
+  the hems and bands are separate panels folded double (an opposite-facing layer within 6 mm), tucked under each main
+  panel's edge.
+- **Maps** (`prepare_textures.py`, `Her_Shirt_*`, `Her_Shorts_*`): normals are the drape's longer folds (its
+  triangle-sized crinkle blurred out, softened over the stiff hem bands, dropped where the bake hit a hem's hidden
+  layer), plus a groove at each seam with the slight ridge of the allowance beside it, slightly raised hems, and a fine
+  grain along the fabric. Colour is her previous colours with that grain as marl (heather on the shorts), a little
+  darker in seams and partly shaded by ambient occlusion. Occlusion map: in full (ambient only, in URP). Cotton
+  smoothness 0.15. Normals at ASTC 4x4 (the seams are a few texels wide), colour and occlusion 6x6; about 17 MB
+  of textures on the headset.
+
+`make quest-clothes` renders them at headset resolution and close up ([before and after](images/fidelity-clothes.jpg)).
+Her shirt now reads as soft cotton with folds that catch the light, seams and hem edges show, and the shorts read as
+heather jersey. The first version's folds were too strong and fine, and read as crumpled paper. Not yet seen in the
+headset.
+
 ## Hands (2026-10-22)
 
 The user saw her hands "folded in on themselves". Two causes were candidates:
@@ -127,7 +153,7 @@ here:
    a soft contact shadow on the floor.
 4. **Skin:** a mobile skin shader with pre-integrated subsurface scattering, a second specular lobe, and cavity
    and AO from the MetaHuman maps; lips with their own gloss.
-5. **Detail:** ~~face LOD and ASTC 4×4~~ done (step 2); still to do: a textured shirt, and body/clothes LOD0 if
-   the headset allows.
+5. **Detail:** ~~face LOD and ASTC 4×4~~ done (step 2); ~~textured clothes~~ done (step 4); still to do: body and
+   clothes LOD0 if the headset allows.
 6. ~~**Mouth**~~: done 2026-10-22, from the sounds in her own voice on the Mac rather than uLipSync on the headset
    (protocol/README.md "Mouth", decisions row 31). Before/after videos: `make quest-mouth`.

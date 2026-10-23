@@ -61,6 +61,11 @@ keep the first that gives clean shapes:
 - budget: ≤50k triangles, ≤~120 bones, 4 bone influences;
 - one FBX into `client-unity/Assets/Silverhand/Avatar/` (Git LFS).
 
+Her clothes come untextured, so `scripts/blender/bake_clothes.py` (also `blender -b -P`, run by `make quest-her`
+when the export or the script changes) drapes the detailed shirt and shorts on her and bakes folds, occlusion,
+seams and hems onto the ones she wears; `prepare_textures.py` turns them into her clothes' maps
+(docs/avatar-fidelity.md, step 4).
+
 ## 5. Unity
 
 - Humanoid rig; Mixamo clips retargeted onto it.

@@ -206,6 +206,86 @@ namespace Silverhand.Editor
         }
 
         /// <summary>
+        /// Her shirt and shorts (`make quest-clothes`, docs/avatar-fidelity.md), standing in the built scene with its
+        /// lighting: columns from the front at 2 m and 1 m, from three-quarters and from behind at 1 m, and the shirt's
+        /// hem close up at 0.5 m; rows lit from behind the viewer at the headset's pixels per degree (SILVERHAND_PPD,
+        /// default 20), lit from behind her at the same, and lit from behind the viewer at 60 px/degree, sharper than
+        /// the headset, to see the maps themselves. Writes client-unity/Imports/Checks/clothes.png (SILVERHAND_CHECK_NAME
+        /// renames it, e.g. clothes-before).
+        /// </summary>
+        public static void Clothes()
+        {
+            var ppd = float.TryParse(Environment.GetEnvironmentVariable("SILVERHAND_PPD"), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var p) ? p : 20f;
+            ShaderUtil.allowAsyncCompilation = false;
+            EditorSceneManager.OpenScene(SceneBuilder.ScenePath);
+            var her = UnityEngine.Object.FindFirstObjectByType<HumanoidBody>()?.gameObject
+                      ?? throw new InvalidOperationException("no humanoid her in the scene: make quest-scene first");
+            her.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            her.transform.localScale = Vector3.one;
+            var animator = her.GetComponent<Animator>();
+            var stand = AssetDatabase.LoadAllAssetsAtPath($"{BodyAnimation.MocapDir}/calm_00.fbx").OfType<AnimationClip>()
+                .FirstOrDefault(c => !c.name.StartsWith("__preview__"));
+            if (stand != null)
+                stand.SampleAnimation(her, 0f);
+            new GestureSpike.Baked(her).Bake();  // edit-mode renders don't re-skin her
+            var light = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None).First(l => l.type == LightType.Directional);
+            var sceneLight = light.transform.rotation;
+            var hips = animator.GetBoneTransform(HumanBodyBones.Hips).position;
+            var neck = animator.GetBoneTransform(HumanBodyBones.Neck).position;
+            var waist = Vector3.Lerp(hips, neck, 0.3f);
+
+            var rows = new (string name, float ppd, bool behindHer)[]
+            {
+                ($"{ppd} px/degree", ppd, false), ($"{ppd} px/degree, lit from behind her", ppd, true), ("60 px/degree", 60f, false),
+            };
+            // A window 0.85 m tall round her waist (neck to mid-thigh), 0.4 m for the close-up; tiles keep its shape.
+            var columns = new (string name, float distance, float yaw, Vector3 centre, float window)[]
+            {
+                ("2 m", 2f, 0f, waist, 0.85f), ("1 m", 1f, 0f, waist, 0.85f), ("1 m, 3/4", 1f, 35f, waist, 0.85f),
+                ("1 m, behind", 1f, 180f, waist, 0.85f), ("0.5 m, hem", 0.5f, 20f, hips + Vector3.up * 0.06f, 0.4f),
+            };
+            var camera = new GameObject("Clothes Camera").AddComponent<Camera>();
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(0.42f, 0.4f, 0.38f);
+            camera.nearClipPlane = 0.05f;
+            var sheet = new Texture2D(TileWidth * columns.Length, TileHeight * rows.Length, TextureFormat.RGB24, false);
+            for (var r = 0; r < rows.Length; r++)
+            {
+                light.transform.rotation = rows[r].behindHer ? sceneLight : Quaternion.Euler(0f, 180f, 0f) * sceneLight;
+                for (var c = 0; c < columns.Length; c++)
+                {
+                    var column = columns[c];
+                    var fov = 2f * Mathf.Atan(column.window / 2f / column.distance) * Mathf.Rad2Deg;
+                    var height = Mathf.Max(8, Mathf.RoundToInt(rows[r].ppd * fov));
+                    var width = Mathf.Max(8, Mathf.RoundToInt(height * (float)TileWidth / TileHeight));
+                    camera.transform.position = column.centre + Quaternion.Euler(0f, column.yaw, 0f) * Vector3.forward * column.distance;
+                    camera.transform.LookAt(column.centre);
+                    camera.fieldOfView = fov;
+                    var target = new RenderTexture(width, height, 24) { antiAliasing = 4 };
+                    camera.targetTexture = target;
+                    camera.Render();
+                    camera.Render();  // the first render of a material can miss its textures
+                    var shot = new Texture2D(width, height, TextureFormat.RGB24, false);
+                    RenderTexture.active = target;
+                    shot.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                    RenderTexture.active = null;
+                    camera.targetTexture = null;
+                    target.Release();
+                    var tile = Resize(shot, TileWidth, TileHeight, width < TileWidth);
+                    sheet.SetPixels(c * TileWidth, (rows.Length - 1 - r) * TileHeight, TileWidth, TileHeight, tile.GetPixels());
+                }
+            }
+            light.transform.rotation = sceneLight;
+            var outDir = Path.GetFullPath(Path.Combine("Imports", "Checks"));
+            Directory.CreateDirectory(outDir);
+            var path = Path.Combine(outDir, $"{Environment.GetEnvironmentVariable("SILVERHAND_CHECK_NAME") ?? "clothes"}.png");
+            File.WriteAllBytes(path, sheet.EncodeToPNG());
+            Debug.Log($"[Silverhand] clothes check: columns {string.Join(" | ", columns.Select(x => x.name))}; rows " +
+                      $"{string.Join(" | ", rows.Select(x => x.name))} -> {path}");
+        }
+
+        /// <summary>
         /// Her hands in poses that show how they're skinned (`make quest-hands`): relaxed, a fist, and the forearm turned
         /// palm down and palm up, each from the back of the hand and the side, with how much the skin of her forearm and
         /// hand stretches in each (Distortion). Writes client-unity/Imports/Checks/hands.png.
