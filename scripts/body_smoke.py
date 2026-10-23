@@ -13,6 +13,9 @@ It reports, per turn:
 - what the director did while it was talking (gaze, nods).
 Timings go to data/metrics/body-smoke.jsonl. Needs `make server` and `make livekit` running.
 `--recorded` speaks the voice smoke test's recorded lines (a real voice) instead of the synthesized ones.
+`--capture` also keeps what the headset would get of her, with when each piece arrived: her voice (voice.pcm, 16-bit
+mono at 24 kHz) and every message (capture.json), in data/body-smoke/capture/, so the headset's mouth timing can be
+replayed on it (`make quest-mouth-timing`).
 """
 
 import asyncio
@@ -113,6 +116,7 @@ class FakeHeadset:
         self.room = rtc.Room()
         self.received: list[tuple[float, dict]] = []
         self.her_voice: list[tuple[float, float]] = []  # (time, rms) of every audio frame from her
+        self.capture: list[tuple[float, bytes]] | None = [] if "--capture" in sys.argv else None
         self.body = BodyState(position=Vec3(x=0.0, y=0.0, z=1.8), yaw=180, posture="standing")
         self._source = rtc.AudioSource(IN_RATE, 1)
         self._tasks: list[asyncio.Task] = []
@@ -184,6 +188,20 @@ class FakeHeadset:
         async for event in rtc.AudioStream(track, sample_rate=OUT_RATE, num_channels=1):
             samples = np.frombuffer(event.frame.data, dtype=np.int16).astype(np.float32)
             self.her_voice.append((time.perf_counter(), float(np.sqrt(np.mean(samples ** 2))) if len(samples) else 0.0))
+            if self.capture is not None:
+                self.capture.append((time.perf_counter(), bytes(event.frame.data)))
+
+    def save_capture(self, since: float) -> None:
+        """Her voice as it arrived (voice.pcm, and when each frame did) and every message, times from `since`."""
+        out = OUT_DIR / "capture"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "voice.pcm").write_bytes(b"".join(data for _, data in self.capture))
+        (out / "capture.json").write_text(json.dumps({
+            "rate": OUT_RATE,
+            "frames": [[round(t - since, 4), len(data) // 2] for t, data in self.capture],
+            "messages": [[round(t - since, 4), message] for t, message in self.received],
+        }))
+        print(f"captured {sum(len(d) for _, d in self.capture) / 2 / OUT_RATE:.0f} s of her voice to {out}")
 
     async def _poses(self) -> None:
         start = time.perf_counter()
@@ -287,6 +305,8 @@ async def run(base: str, lines: list[str], clips: list[np.ndarray]) -> bool:
     if latencies:
         print(f"voice-to-voice over LiveKit: median {statistics.median(latencies):.0f} ms over {len(latencies)} turns")
 
+    if headset.capture is not None:
+        headset.save_capture(joined)
     await headset.close()
     return all(checks.values())
 

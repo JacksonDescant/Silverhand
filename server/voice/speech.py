@@ -20,7 +20,8 @@ wrote it. The chunk's length is estimated from its text until MiniCPM's last spe
 Cues after her last word go out once her last audio has.
 
 Her lips (server/voice/mouth.py): once a chunk's audio is complete, the sounds in it become a `mouth` track, sent at
-once, ahead of the chunk's audio still queued to play. The headset anchors it to the chunk's sounds as they play.
+once, often after the chunk has started playing. With it goes the pause put in before the chunk, so the headset can
+place it right after the chunk before; it re-syncs to the chunk's sounds as they play.
 """
 
 import asyncio
@@ -170,12 +171,14 @@ class MiniCPMSpeech(TTSService):
             await super().process_frame(OutputTransportMessageFrame(message=cue.message), direction)
         self._cues = []
 
-    async def _mouth(self, pcm: bytes) -> dict | None:
-        """A chunk's `mouth` message from its audio, worked out off the event loop; None without lip-sync."""
+    async def _mouth(self, pcm: bytes, gap: float = -1.0) -> dict | None:
+        """A chunk's `mouth` message from its audio, worked out off the event loop; None without lip-sync. `gap`: the
+        silence put in between the reply's previous chunk and this one (-1 for its first)."""
         if self._lips is None or not pcm:
             return None
         track = await asyncio.to_thread(mouth.track, self._lips, pcm, minicpm.SAMPLE_RATE, self._lips_fps, self._lips_lead)
-        return to_wire(Mouth(fps=track.fps, onsets=track.onsets, shapes=mouth.SHAPES, frames=mouth.encode(track.weights)))
+        return to_wire(Mouth(fps=track.fps, onsets=track.onsets, shapes=mouth.SHAPES, frames=mouth.encode(track.weights),
+                             gap=round(gap, 4)))
 
     def _take_cues(self, length: int) -> tuple[int, int, list[SpeechCueFrame]]:
         """(where this chunk starts in the reply, its length, the cues that fall in it)."""
@@ -227,12 +230,16 @@ class MiniCPMSpeech(TTSService):
         logger.debug(f"speaking: {text}")
         cues = CueTimer(*self._take_cues(len(text.strip())))
         voiced = bytearray()  # the chunk's own audio, without a pause put in before it
+        later = bool(self._said.get(context_id))  # not the reply's first chunk
+        paused = 0  # bytes of silence put in before it
         try:
             await self.start_tts_usage_metrics(text)
             async with aclosing(self._audio(text, context_id)) as audio:
                 async for pcm, total in audio:
                     if total is not None:
                         voiced += pcm
+                    elif not voiced:
+                        paused += len(pcm)
                     for part in [pcm] if total is None else cues.place(pcm, total):
                         if isinstance(part, dict):
                             yield OutputTransportMessageFrame(message=part)
@@ -242,7 +249,8 @@ class MiniCPMSpeech(TTSService):
                         ):
                             await self.stop_ttfb_metrics()
                             yield frame
-            if (lips := await self._mouth(bytes(voiced))) is not None:
+            gap = paused / 2 / minicpm.SAMPLE_RATE if later else -1.0
+            if (lips := await self._mouth(bytes(voiced), gap)) is not None:
                 yield OutputTransportMessageUrgentFrame(message=lips)
             for message in cues.rest():
                 yield OutputTransportMessageFrame(message=message)

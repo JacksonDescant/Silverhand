@@ -135,7 +135,7 @@ namespace Silverhand.Protocol
         [JsonProperty("intensity")] public float Intensity = 1.0f;
     }
 
-    /// <summary>Her lips for one chunk of her voice (server/voice/mouth.py): mouth-shape weights over time, from the sounds she makes in it. The headset starts it when the chunk's first sound plays, on its own audio clock, and re-syncs at each later onset.</summary>
+    /// <summary>Her lips for one chunk of her voice (server/voice/mouth.py): mouth-shape weights over time, from the sounds she makes in it. On its own audio clock, the headset starts a reply's first chunk at its first sound, each later one where the chunk before it ended plus `gap`, and re-syncs at each onset it hears.</summary>
     [Serializable]
     public class Mouth
     {
@@ -147,6 +147,8 @@ namespace Silverhand.Protocol
         [JsonProperty("shapes")] public List<string> Shapes;
         /// <summary>base64: one byte per shape per frame (0..255 = 0..1), frame after frame</summary>
         [JsonProperty("frames")] public string Frames;
+        /// <summary>seconds of silence between the end of the reply's previous chunk and this one's start; -1 for a reply's first chunk</summary>
+        [JsonProperty("gap")] public float Gap = -1.0f;
     }
 
     /// <summary>Brackets her voice, so the client can run speech gestures and knows when she was cut off.</summary>

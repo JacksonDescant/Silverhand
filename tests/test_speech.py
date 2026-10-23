@@ -111,4 +111,47 @@ def test_each_chunk_sends_its_mouth_track_from_its_own_audio():
     assert message.onsets == [0.1] and len(frames) == 25  # 0.5 s at 50 fps
     jaw = message.shapes.index("jawOpen")
     assert frames[2, jaw] < 10 and frames[10, jaw] > 100  # closed on the m, open on the ah
+    assert message.gap == -1  # a reply's first chunk
+    assert parse_server(asyncio.run(speech._mouth(audio.tobytes(), gap=0.2))).gap == 0.2
     assert asyncio.run(MiniCPMSpeech(voice=None, heard=lambda: "")._mouth(audio.tobytes())) is None  # no lip-sync
+
+
+def test_a_later_chunks_mouth_track_carries_the_pause_put_in_before_it():
+    import asyncio
+
+    import numpy as np
+
+    from pipecat.frames.frames import OutputTransportMessageUrgentFrame
+    from server.voice import minicpm, mouth
+    from server.voice.speech import MiniCPMSpeech
+
+    voiced = (8000 * np.sin(np.arange(12000) / 5)).astype(np.float32) / 32768
+
+    class Voice:  # each chunk: half a second of voice with 10 ms of silence at either end
+        def stream(self, text, heard, said_before, speed):
+            audio = np.concatenate([np.zeros(240, np.float32), voiced, np.zeros(240, np.float32)])
+            yield minicpm.Spoken(audio, len(audio))
+
+    class Lips:
+        def phones(self, audio, rate):
+            return [mouth.Phone("ɑ", 0.0, 0.5)]
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    async def frames_of(iterator, **kwargs):
+        async for _ in iterator:
+            yield None
+
+    async def go():
+        speech = MiniCPMSpeech(voice=Voice(), heard=lambda: "hi", sentence_gap=0.2, lips=Lips())
+        speech.start_tts_usage_metrics = speech.stop_ttfb_metrics = nothing
+        speech._stream_audio_frames_from_iterator = frames_of
+        gaps = []
+        for text in ("Hey. You're late.", "Or maybe I'm just early."):
+            async for frame in speech.run_tts(text, "reply-1"):
+                if isinstance(frame, OutputTransportMessageUrgentFrame):
+                    gaps.append(frame.message["gap"])
+        return gaps
+
+    assert asyncio.run(go()) == [-1.0, 0.18]  # the reply's first chunk; then 0.2 s less the 20 ms both chunks brought

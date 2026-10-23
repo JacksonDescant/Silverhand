@@ -136,8 +136,8 @@ class Emotion(BaseModel):
 
 class Mouth(BaseModel):
     """Her lips for one chunk of her voice (server/voice/mouth.py): mouth-shape weights over time, from the sounds
-    she makes in it. The headset starts it when the chunk's first sound plays, on its own audio clock, and re-syncs at
-    each later onset."""
+    she makes in it. On its own audio clock, the headset starts a reply's first chunk at its first sound, each later
+    one where the chunk before it ended plus `gap`, and re-syncs at each onset it hears."""
 
     type: Literal["mouth"] = "mouth"
     fps: float
@@ -145,6 +145,8 @@ class Mouth(BaseModel):
                                             "the first is its first sound")
     shapes: list[str] = Field(description="her face shapes, in the order of each frame's weights")
     frames: str = Field(description="base64: one byte per shape per frame (0..255 = 0..1), frame after frame")
+    gap: float = Field(-1.0, description="seconds of silence between the end of the reply's previous chunk and this "
+                                         "one's start; -1 for a reply's first chunk")
 
 
 class SpeakingState(BaseModel):

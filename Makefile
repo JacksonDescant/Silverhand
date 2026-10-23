@@ -1,4 +1,4 @@
-.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-clothes quest-arms quest-hands quest-mouth quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-clothes quest-arms quest-hands quest-mouth quest-mouth-timing quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -85,6 +85,10 @@ quest-mouth:  ## her lips on her recorded replies, before and after lip-sync (se
 	uv run python -m scripts.mouth_check
 	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Mouth
 	uv run python -m scripts.mouth_check --video
+
+quest-mouth-timing:  ## replay a captured session (body_smoke.py --recorded --capture) through the headset's mouth timing, and score it
+	$(UNITY_BATCH) -executeMethod Silverhand.Editor.MouthTiming.Run
+	uv run python -m scripts.mouth_timing
 
 quest-strip:  ## frames of one clip on her, close up: CLIP=talk_00 FROM=2 STEP=0.1 FRAMES=8 PART=chest|hands WINDOW=0.32 (m, hands) -> client-unity/Imports/Checks/strip.png
 	SILVERHAND_STRIP_CLIP=$(CLIP) SILVERHAND_STRIP_FROM=$(FROM) SILVERHAND_STRIP_STEP=$(STEP) SILVERHAND_STRIP_FRAMES=$(FRAMES) SILVERHAND_STRIP_PART=$(PART) SILVERHAND_STRIP_WINDOW=$(WINDOW) \

@@ -32,6 +32,13 @@ ignoring you, so the client must detect and recover from them itself (`docs/tran
 The same likely held for her face (2026-10-23): she talked with a still mouth, and the meter her mouth listens to
 is left in front of LiveKit's audio filter, hearing only silence, whenever the headset's audio restarts.
 
+**A check that skips the real path proves nothing (2026-10-23).** Her lip-sync passed every test: the Mac's tracks
+were right, and the before/after videos looked right. On the headset, her mouth "barely moves… still the before
+version": the headset never once started a track, because the step that times them to her voice was only ever tested
+on paper. Replaying a real captured session through the headset's own code showed it at once (0% of her voice).
+*Lesson:* test the part of the pipeline that actually runs on the device, on recorded real input, and measure what
+the user would perceive (lips in time with her voice), not each component's output.
+
 ## Embodiment
 
 **Constant eye contact is off-putting (2026-10-17).** "Her looking at the user constantly is off-putting." Gaze
