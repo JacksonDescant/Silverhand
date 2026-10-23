@@ -98,6 +98,7 @@ body:                                # her body on the headset (docs/m5-body.md)
     lull_glance_secs: [2, 4]              # in a lull every look is timed: at them, at things, or resting
     lull_user_share: 0.3
     lull_rest_share: 0.3
+    glance_reach_deg: 100                 # things she glances at in a lull: at most this far either side of her front
   nod:
     pause_secs: 0.35                 # they pause mid-turn this long: maybe a nod
     chance: 0.5

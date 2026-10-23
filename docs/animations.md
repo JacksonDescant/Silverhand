@@ -90,6 +90,20 @@ checked without the headset.
 
 Sitting still uses Mixamo (`sitting_idle`, `talking_2`); BEAT has no seated recordings.
 
+## Gaze
+
+Her head and eyes follow one point by humanoid IK (`HumanoidBody`: head 45%, eyes fully), on the user unless the
+director or her brain sends her gaze elsewhere. Her head "kind of jerks around from time to time" (2026-10-23). The
+look point glided through the room toward each new target, so on a glance from the user to something behind her it
+passed half a metre from her head and her look swung round at over 1,000 degrees a second. Crossing 110 degrees off
+her front, the look-at weight also switched between 1 and 0.3 in a frame, and every eye saccade (every 0.35-1.4 s)
+moved the look point, so her head twitched with it. Now:
+- her gaze is smoothed as a direction from her eyes, at most 240 degrees a second side to side, and reaches at most
+  100 degrees either side of her front;
+- the look-at weight eases from 1 to 0.6 between 70 and 100 degrees;
+- saccades turn only her eyes, after the IK;
+- in a lull the director glances only at things within 100 degrees of her front (`body.gaze.glance_reach_deg`).
+
 ## Gestures
 
 Mixamo's nod, head-shake, shrug and laugh clips took over her whole upper body with one canned take, and the user

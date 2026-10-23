@@ -145,6 +145,16 @@ def test_nods_at_a_mid_turn_pause_with_a_rate_limit():
     assert len([i for i in sent if i.name == "nod"]) == 1
 
 
+def test_in_a_lull_she_glances_only_at_things_she_can_see_without_turning_round():
+    world = room_world(her=(0, 0, 1.8))  # facing them (-Z): the couch off to her side, the table behind her
+    rec = Recorder(world, seed=3)
+    for second in range(0, 400, 5):
+        rec.director._gaze_until = 0
+        rec.director.tick(second)
+    glanced = {i.target.anchor for i in rec.sent if i.layer == "gaze" and i.target.kind == "anchor"}
+    assert glanced == {"couch_1"}
+
+
 def test_drifts_out_of_the_middle_of_their_view_in_a_lull():
     world = room_world(her=(0, 0, 1.8))  # straight ahead of them
     rec = Recorder(world)

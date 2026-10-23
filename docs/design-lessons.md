@@ -77,6 +77,12 @@ someone hanging out in a room. Her arms now rest at her sides and come up for so
 *Lesson:* for an always-present agent, most of the time is spent not talking, so the idle pose sets the impression.
 Mocap of people performing for a recording is never truly idle.
 
+**Jerks read as glitches, not as motion (2026-10-23).** Her head "kind of jerks around from time to time", "pretty
+random": a glance at something behind her whipped her head round (over 1,000 degrees a second for a few frames),
+and her head twitched with each small eye movement. Each was a few frames at a time, at random moments.
+*Lesson:* motion needs limits a body has (how fast a head turns, how far it reaches without turning round), not just
+smoothing, or rare edge cases come out as glitches.
+
 ## Visual fidelity
 
 **More detail doesn't buy presence on its own (2026-10-17).** On the Quest, her MetaHuman lost detail

@@ -95,8 +95,11 @@ namespace Silverhand.Body
         float _nextState;
         float _nextFidget;
 
-        Vector3 _gazePoint;
-        Vector3 _gazeVelocity;
+        Vector3 _gazePoint, _lookedAt;  // where her head and eyes are aimed next; where the IK aimed them this frame
+        float _gazeYaw, _gazePitch, _gazeDistance = 1.5f;  // the same from her eyes: against her front (degrees), metres
+        float _gazeYawSpeed, _gazePitchSpeed, _gazeDistanceSpeed;
+        Transform _leftEye, _rightEye;
+        const float GazeReach = 100f;  // degrees either side of her front her head and eyes can look
         Intent _gaze;
         float _gazeUntil, _brainGazeSince;
         bool _gazeOnUser = true;
@@ -129,6 +132,8 @@ namespace Silverhand.Body
             if (_fingersLayer >= 0)
                 _anim.SetLayerWeight(_fingersLayer, relaxedFingers);
             _gestureLayer = _anim.GetLayerIndex("Gestures");
+            _leftEye = _anim.GetBoneTransform(HumanBodyBones.LeftEye);
+            _rightEye = _anim.GetBoneTransform(HumanBodyBones.RightEye);
             var upper = _anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
             var lower = _anim.GetBoneTransform(HumanBodyBones.RightLowerArm);
             var hand = _anim.GetBoneTransform(HumanBodyBones.RightHand);
@@ -702,7 +707,27 @@ namespace Silverhand.Body
         {
             // The head follows the gaze slowly and only partly; the eyes do the rest. A head locked on the user
             // read as staring (first MetaHuman session). Smoothed once a frame: OnAnimatorIK runs once per IK layer.
-            _gazePoint = Vector3.SmoothDamp(_gazePoint, GazeGoal(), ref _gazeVelocity, 0.35f);
+            // Smoothed as a direction from her eyes, at most 240 degrees a second, not as a point in the room: a point
+            // gliding from the user to something behind her passed half a metre from her head and swung her look
+            // round at over 1,000 degrees a second, a jerk (2026-10-23). Past GazeReach either side of her front she
+            // looks as far round as she can.
+            var eyes = EyesPosition();
+            var goal = Quaternion.Inverse(transform.rotation) * (GazeGoal() - eyes);
+            var yaw = Mathf.Clamp(Mathf.Atan2(goal.x, goal.z) * Mathf.Rad2Deg, -GazeReach, GazeReach);
+            var pitch = Mathf.Clamp(Mathf.Atan2(goal.y, new Vector2(goal.x, goal.z).magnitude) * Mathf.Rad2Deg, -45f, 45f);
+            _gazeYaw = Mathf.SmoothDampAngle(_gazeYaw, yaw, ref _gazeYawSpeed, 0.2f, 240f);
+            _gazePitch = Mathf.SmoothDampAngle(_gazePitch, pitch, ref _gazePitchSpeed, 0.2f, 150f);
+            _gazeDistance = Mathf.SmoothDamp(_gazeDistance, Mathf.Clamp(goal.magnitude, 0.5f, 6f), ref _gazeDistanceSpeed, 0.3f);
+            _gazePoint = eyes + transform.rotation * (Quaternion.Euler(-_gazePitch, _gazeYaw, 0f) * Vector3.forward) * _gazeDistance;
+            Saccade();  // her eyes, after the IK aimed them this frame
+        }
+
+        Vector3 EyesPosition()
+        {
+            if (_leftEye != null && _rightEye != null)
+                return (_leftEye.position + _rightEye.position) / 2f;
+            var head = _anim.GetBoneTransform(HumanBodyBones.Head);
+            return head != null ? head.position : transform.position + Vector3.up * 1.55f;
         }
 
         void OnAnimatorIK(int layerIndex)
@@ -712,10 +737,11 @@ namespace Silverhand.Body
                 Aim();
                 return;
             }
-            var eyes = _anim.GetBoneTransform(HumanBodyBones.Head);
-            var behind = eyes != null && Vector3.Angle(transform.forward, Vector3.ProjectOnPlane(_gazePoint - eyes.position, Vector3.up)) > 110f;
-            _anim.SetLookAtWeight(behind ? 0.3f : 1f, 0.08f, 0.45f, 1f, 0.6f);
-            _anim.SetLookAtPosition(_gazePoint + Saccade());
+            // Turned well round, she looks less with her neck. It was 0.3 past 110 degrees, 1 before: switched in a
+            // frame, it snapped her head as her gaze crossed it.
+            _anim.SetLookAtWeight(Mathf.Lerp(1f, 0.6f, Mathf.InverseLerp(70f, GazeReach, Mathf.Abs(_gazeYaw))), 0.08f, 0.45f, 1f, 0.6f);
+            _lookedAt = _gazePoint;
+            _anim.SetLookAtPosition(_lookedAt);
         }
 
         /// <summary>A point's hand on the line from her shoulder to its target, as far as her arm reaches (a hand
@@ -742,11 +768,12 @@ namespace Silverhand.Body
         float _nextSaccade;
 
         /// <summary>Small, quick eye jumps over their face (eyes, then the other eye, now and then the mouth) while
-        /// she looks at them: eyes that never move look dead.</summary>
-        Vector3 Saccade()
+        /// she looks at them: eyes that never move look dead. Her eyes only, turned after the IK: added to where the IK
+        /// looks, they turned her head with them, a twitch every second or so.</summary>
+        void Saccade()
         {
-            if (!_gazeOnUser)
-                return Vector3.zero;
+            if (!_gazeOnUser || _leftEye == null || _rightEye == null)
+                return;
             if (Time.time >= _nextSaccade)
             {
                 _nextSaccade = Time.time + Random.Range(0.35f, 1.4f);
@@ -754,7 +781,11 @@ namespace Silverhand.Body
                 var down = Random.value < 0.2f ? -User.up * 0.07f : User.up * Random.Range(-0.015f, 0.015f);  // their mouth
                 _saccade = right + down;
             }
-            return _saccade;
+            foreach (var eye in new[] { _leftEye, _rightEye })
+            {
+                var aimed = _lookedAt - eye.position;
+                eye.rotation = Quaternion.FromToRotation(aimed, aimed + _saccade) * eye.rotation;
+            }
         }
 
         Vector3 GazeGoal()

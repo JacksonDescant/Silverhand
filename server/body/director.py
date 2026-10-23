@@ -20,7 +20,7 @@ import random
 from collections.abc import Callable
 
 from server.body.intents import next_id
-from server.body.world import STRUCTURAL, WorldState, flat_distance, yaw_towards
+from server.body.world import STRUCTURAL, WorldState, angle_diff, flat_distance, yaw_towards
 from server.protocol.messages import Intent, Target, Vec3
 
 PHASES = ("idle", "listening", "thinking", "speaking")
@@ -152,12 +152,15 @@ class BodyDirector:
             self._look_at_user("back to them", now)
 
     def _lull_gaze(self, now: float) -> None:
-        """In a lull every look is timed, including the ones at them: a glance at them, at something in the room,
-        or a soft rest point in front of her."""
+        """In a lull every look is timed, including the ones at them: a glance at them, at something in the room
+        she can see without turning round (her head reaches `glance_reach_deg` either side; a glance at whatever
+        was behind her swung her head round in a jerk, 2026-10-23), or a soft rest point in front of her."""
         gaze = self._cfg["gaze"]
         seconds = _span(self._rng, gaze["lull_glance_secs"])
         roll = self._rng.random()
-        things = [a for a in self.world.anchors.values() if a.label not in STRUCTURAL]
+        body = self.world.body
+        things = [a for a in self.world.anchors.values() if a.label not in STRUCTURAL and body is not None and
+                  abs(angle_diff(yaw_towards(body.position, a.center), body.yaw)) <= gaze["glance_reach_deg"]]
         if roll < gaze["lull_user_share"]:
             self._glance(Target(kind="user"), seconds, "glancing at them in a lull", now)
         elif things and roll < 1 - gaze["lull_rest_share"]:
