@@ -1,5 +1,5 @@
 fileFormatVersion: 2
-guid: ea73f1d13130c4cf7a1b803d6b01a0af
+guid: 3b81c8ae914d64a23b1adce312909f53
 TextureImporter:
   internalIDToNameTable: []
   externalObjects: {}
@@ -7,12 +7,12 @@ TextureImporter:
   mipmaps:
     mipMapMode: 0
     enableMipMap: 1
-    sRGBTexture: 1
+    sRGBTexture: 0
     linearTexture: 0
     fadeOut: 0
     borderMipMap: 0
     mipMapsPreserveCoverage: 1
-    alphaTestReferenceValue: 0.4
+    alphaTestReferenceValue: 0.3
     mipMapFadeDistanceStart: 1
     mipMapFadeDistanceEnd: 3
   bumpmap:
@@ -97,7 +97,7 @@ TextureImporter:
     buildTarget: Android
     maxTextureSize: 2048
     resizeAlgorithm: 0
-    textureFormat: 50
+    textureFormat: 48
     textureCompression: 1
     compressionQuality: 50
     crunchedCompression: 0

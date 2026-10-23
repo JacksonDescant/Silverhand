@@ -10,7 +10,8 @@ How her body gets from MetaHuman Creator onto the headset. Decision and research
 - **There's no official Unity path**, and no public report of a MetaHuman running on a standalone Quest. The hard part
   is the face. At the detail levels a Quest can draw (LOD2–3), MetaHuman expressions come only from joints driven by
   Epic's RigLogic, which Unity doesn't have. The 669 blendshapes exist only on LOD0.
-- So she'll be about LOD2–3 detail with roughly 52 baked facial shapes (ARKit names), not the cinematic Unreal look.
+- So she'll be about LOD2–3 detail with baked facial shapes (ARKit names), not the cinematic Unreal look. (She ended up
+  with 40: 34 ARKit-named plus 6 speech shapes for lip-sync, `scripts/avatar/bake_face.py`.)
   Grounding, eyes, skin shading and motion matter more for realism than polygons.
 - Everything runs on the Mac. The Windows PC is only a fallback, for a one-off step if a Mac-disabled feature or a
   cloud timeout blocks authoring.

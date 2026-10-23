@@ -46,12 +46,12 @@ namespace Silverhand.Editor
             ["Eyelashes"] = new Part { BaseMap = "Her_Eyelashes_BaseColor", Color = Color.white, Smoothness = 0.2f, Cutoff = 0.3f },
             ["Hair"] = new Part
             {
-                BaseMap = "Her_Hair_BaseColor", Cutoff = 0.4f,
+                BaseMap = "Her_Hair_Cards", Cutoff = 0.4f,
                 Strands = new Strands { Root = new Color(0.05f, 0.036f, 0.028f), Tip = new Color(0.12f, 0.085f, 0.066f) },  // dark brown
             },
             ["Brows"] = new Part
             {
-                BaseMap = "Her_Brows_BaseColor", Cutoff = 0.3f,  // brows lie on her skin: little shading, little sheen
+                BaseMap = "Her_Brows_Cards", Cutoff = 0.3f,  // brows lie on her skin: little shading, little sheen
                 Strands = new Strands { Root = new Color(0.13f, 0.095f, 0.075f), Tip = new Color(0.19f, 0.14f, 0.11f), RootShade = 0.8f, Highlight = 0.3f },
             },
             ["Shirt"] = new Part { Color = new Color(0.92f, 0.92f, 0.9f), Smoothness = 0.2f },
@@ -108,7 +108,7 @@ namespace Silverhand.Editor
                 var name = Path.GetFileNameWithoutExtension(path);
                 importer.textureType = name.EndsWith("_Normal") ? TextureImporterType.NormalMap : TextureImporterType.Default;
                 importer.sRGBTexture = name.EndsWith("_BaseColor");
-                importer.alphaSource = name.EndsWith("_BaseColor") && (name.Contains("Hair") || name.Contains("Brows") || name.Contains("Eyelashes"))
+                importer.alphaSource = name.EndsWith("_BaseColor") && name.Contains("Eyelashes") || name.EndsWith("_Cards")
                     || name.EndsWith("_MetallicSmoothness") ? TextureImporterAlphaSource.FromInput : TextureImporterAlphaSource.None;
                 importer.alphaIsTransparency = false;
                 importer.mipmapEnabled = true;
@@ -119,8 +119,9 @@ namespace Silverhand.Editor
                 importer.alphaTestReferenceValue = cutoff > 0f ? cutoff : 0.5f;
                 importer.maxTextureSize = 2048;
                 // Her face and body maps at ASTC 4x4 (8 bits a texel, near the source): the headset had memory and GPU
-                // to spare, and her skin is what you look at. The rest at 6x6.
-                var skin = name.StartsWith("Her_Face_") || name.StartsWith("Her_Body_");
+                // to spare, and her skin is what you look at. Her hair's per-strand data too, or 6x6 blocks smear it
+                // across strands. The rest at 6x6.
+                var skin = name.StartsWith("Her_Face_") || name.StartsWith("Her_Body_") || name.EndsWith("_Cards");
                 importer.SetPlatformTextureSettings(new TextureImporterPlatformSettings
                 {
                     name = "Android", overridden = true, maxTextureSize = 2048,

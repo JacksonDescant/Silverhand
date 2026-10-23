@@ -73,8 +73,9 @@ right; it seems to depend on the GPU's clock level, so compare load and fps acro
 - **Face at FBX LOD0** (rig LOD1): 34.5k triangles instead of 6.9k. Her expressions are baked at rig LOD1 to match
   (`bake_face.py`). Face sections are now matched to rig meshes both ways: one way only, the rig's cartilage mesh
   passed for her skin.
-- **Body and clothes stay at LOD1**, mostly under her clothes, or the clothes themselves. **Hair and brows stay at
-  LOD1**: the export's LOD0 cards carry only a lightmap UV channel, not the atlas mapping.
+- **Body and clothes stay at LOD1**, mostly under her clothes, or the clothes themselves. **Hair and brows stayed at
+  LOD1**, on the belief that the export's LOD0 cards carried only a lightmap UV channel. Wrong: that channel is named
+  "LightMapUV" but holds the atlas mapping (step 3).
 - **Face and body textures at ASTC 4×4** instead of 6×6.
 - **Normals from Blender** for her face and its shapes. Unity's calculated normals welded her eyelids, nostrils and
   lips to the surfaces they fold back onto, giving blue blotches whenever an expression moved.
@@ -86,6 +87,20 @@ better defined up close, and the expressions are clean. Headset (68 s with her i
 away): 72 fps throughout, GPU load 40% (35% at the baseline). Eye buffers are 1680×1760 per eye, about 20 px per
 degree, which matches what `make quest-faces` assumes. There's still plenty of room for the eye, lighting and skin
 steps.
+
+## Step 3: denser hair, shaded per strand (2026-10-22)
+
+The user still found her hair "very low quality".
+- **LOD0 cards** for hair and brows (`build_avatar.py`). Their one UV channel is named "LightMapUV", but its UV area
+  (~49) matches LOD1's atlas channel; a real lightmap's is under 1. She's 86,695 triangles now (70,893 before).
+- **Per-strand shading** from the cards atlas, which the shader ignored: `prepare_textures.py` packs each strand's
+  depth in the groom (R), across the strand (G) and coverage (A) into `Her_Hair_Cards` (ASTC 4x4, so 6x6 blocks don't
+  smear strands together). `HairCards.shader` darkens strands that sit under others, varies colour and highlight per
+  strand, and tilts the normal across each strand so it shades round, not flat.
+
+`make quest-faces`: the bun and sides are fuller, the bangs denser, strands finer and more separate, and the scalp
+by her parting no longer shows in the three-quarter view. Still very dark; lighting from the room (plan step 3) will
+matter. Frame cost not yet measured in the headset (`make quest-perf`).
 
 ## Hands (2026-10-22)
 

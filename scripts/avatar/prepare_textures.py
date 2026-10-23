@@ -5,8 +5,10 @@
 - Normal maps: Unreal's are DirectX-style (green = down); Unity wants OpenGL-style, so green is flipped.
 - Smoothness: URP Lit reads it from the alpha of a metallic map. The face's packed SRMF map has roughness in
   green, so alpha = 1 - roughness (metallic 0). The body's SRMF map is empty; its material uses a constant.
-- Hair and eyebrow cards: Unreal colours them in the material, so the base map is her hair colour with the
-  strand coverage (the cards atlas's red channel) as alpha; the hair shader (Silverhand/Hair Cards) colours them.
+- Hair and eyebrow cards: Unreal colours them in the material, and so does the hair shader (Silverhand/Hair Cards),
+  so their texture carries the cards atlas's per-strand data instead of colour: R = each strand's depth in the groom
+  (the atlas's green), G = across each strand, dark on one side and light on the other (its blue), A = coverage
+  (its red).
 - Her scalp: wherever her hair grows, the face's base colour is darkened toward her hair colour, so skin seen
   between the cards reads as hair, not pink scalp. The mask is the cards' roots (Baked/scalp_mask.png, from
   build_avatar.py) plus the crown from the groom's own root positions (RootUVSeedCoverage: RG = where each
@@ -23,7 +25,6 @@ GROOMS = REPO_ROOT / "client-unity" / "Imports" / "MetaHuman" / "Grooms" / "Text
 OUT = REPO_ROOT / "client-unity" / "Assets" / "Silverhand" / "Avatar" / "Her" / "Textures"
 BAKED = REPO_ROOT / "client-unity" / "Imports" / "MetaHuman" / "Baked"
 HAIR_RGB = (38, 27, 21)  # the dark brown of her thumbnail
-BROW_RGB = (44, 32, 25)
 SCALP_DARKEN = 0.85
 CROWN_ROWS = 0.2  # MetaHuman's head UV puts the crown in its top fifth; lower down, the root texture's stray
                   # values (from texels at island borders) land on her face
@@ -68,11 +69,11 @@ def face_with_scalp(name: str) -> Image.Image:
     return Image.fromarray((base * (1 - mask) + tint * mask).round().astype(np.uint8))
 
 
-def cards(atlas: str, colour: tuple[int, int, int]) -> Image.Image:
-    coverage = np.asarray(Image.open(GROOMS / f"{atlas}.png").convert("RGBA"))[..., 0]
-    out = np.empty((*coverage.shape, 4), dtype=np.uint8)
-    out[..., :3] = colour
-    out[..., 3] = coverage
+def cards(atlas: str) -> Image.Image:
+    """The cards atlas's per-strand data for the hair shader: R = depth, G = across the strand, A = coverage."""
+    a = np.asarray(Image.open(GROOMS / f"{atlas}.png").convert("RGBA"))
+    out = np.zeros_like(a)
+    out[..., 0], out[..., 1], out[..., 3] = a[..., 1], a[..., 2], a[..., 0]
     return Image.fromarray(out, "RGBA")
 
 
@@ -89,8 +90,8 @@ def main() -> None:
         "Her_Teeth_BaseColor": rgb("Teeth_Color"),
         "Her_Teeth_Normal": normal("Teeth_Normal"),
         "Her_Eyelashes_BaseColor": Image.open(MAPS / "Eyelashes_Color.png").convert("RGBA"),
-        "Her_Hair_BaseColor": cards("Hair_S_Updo_CardsAtlas_Attribute", HAIR_RGB),
-        "Her_Brows_BaseColor": cards("Eyebrows_M_SlightArch_CardsAtlas_Attribute", BROW_RGB),
+        "Her_Hair_Cards": cards("Hair_S_Updo_CardsAtlas_Attribute"),
+        "Her_Brows_Cards": cards("Eyebrows_M_SlightArch_CardsAtlas_Attribute"),
     }
     for name, image in textures.items():
         image.save(OUT / f"{name}.png", optimize=True)

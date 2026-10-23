@@ -14,8 +14,8 @@ What it does:
    blender = R @ dna * 0.01 + origin;
 3. folds every joint that isn't part of a standard humanoid (face joints, twist and corrective joints) into its
    nearest kept ancestor, keeping her eyes for gaze: ~1,200 joints become 58, at most 4 per vertex;
-4. puts body, clothes and face on one skeleton, and attaches the hair and eyebrow cards to her head (LOD1 cards:
-   LOD3's were so sparse her scalp showed). Each card vertex gets a "Strand" colour for the hair shader: R = how far
+4. puts body, clothes and face on one skeleton, and attaches the hair and eyebrow cards to her head (LOD0 cards, the
+   densest: LOD3's were so sparse her scalp showed, and LOD1's still read as clumps). Each card vertex gets a "Strand" colour for the hair shader: R = how far
    along its strand (0 at the root, 1 at the tip), G = a random value per card. Where the hair roots sit, her scalp
    is masked (Baked/scalp_mask.png) so prepare_textures.py can darken the skin under the hair;
 5. drops the eye shell and tear-line meshes (transparent layers that cost too much on a Quest), names materials
@@ -40,9 +40,10 @@ CHECK_DIR = SRC / "Baked"
 FACE_LOD = "LOD0"  # the headset had GPU to spare at LOD1 (docs/avatar-fidelity.md)
 BODY_LOD = "LOD1"  # body and clothes
 UV_NAME = "DiffuseUV"  # the face's and body's texture coordinates; everything joined into her uses this channel
-# LOD1 cards: the export's LOD0 cards carry only a lightmap UV channel, not the atlas mapping
-HAIR = ["Hair_S_Updo_CardsMesh_Group0_LOD1", "Hair_S_Updo_CardsMesh_Group1_LOD1"]
-BROWS = ["Eyebrows_M_SlightArch_CardsMesh_Group0_LOD1"]
+# LOD0 cards. Their one UV channel is named "LightMapUV", but it holds the atlas mapping (its UV area matches LOD1's
+# atlas channel, ~49, where a real lightmap's is under 1); attach_cards takes the first channel whatever its name.
+HAIR = ["Hair_S_Updo_CardsMesh_Group0_LOD0", "Hair_S_Updo_CardsMesh_Group1_LOD0"]
+BROWS = ["Eyebrows_M_SlightArch_CardsMesh_Group0_LOD0"]
 STRAND = "Strand"  # the cards' colour attribute (see 4. above)
 SCALP_MASK_SIZE = 512
 # DNA (cm; x left, y up, z forward) -> Blender world (m): blender = R @ dna * 0.01 + origin
