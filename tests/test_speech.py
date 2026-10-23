@@ -87,3 +87,28 @@ def test_a_later_chunk_waits_until_the_sentences_have_a_pause_between_them():
     assert all(total is not None for _, total in first)  # nothing put in before a reply's first chunk
     pause, total = second[0]
     assert total is None and pause == 4800 - 240 - 240  # 0.2 s, less the silence both chunks brought
+
+
+def test_each_chunk_sends_its_mouth_track_from_its_own_audio():
+    import asyncio
+    import base64
+
+    import numpy as np
+
+    from server.protocol.messages import parse_server
+    from server.voice import minicpm, mouth
+    from server.voice.speech import MiniCPMSpeech
+
+    class Lips:  # every chunk: "m" then "ah"
+        def phones(self, audio, rate):
+            return [mouth.Phone("m", 0.0, 0.1), mouth.Phone("ɑ", 0.1, 0.3)]
+
+    speech = MiniCPMSpeech(voice=None, heard=lambda: "", lips=Lips(), lips_fps=50, lips_lead=0.0)
+    audio = np.zeros(minicpm.SAMPLE_RATE // 2, np.int16)
+    audio[2400:] = 8000  # 0.1 s quiet, then sound
+    message = parse_server(asyncio.run(speech._mouth(audio.tobytes())))
+    frames = np.frombuffer(base64.b64decode(message.frames), np.uint8).reshape(-1, len(message.shapes))
+    assert message.onsets == [0.1] and len(frames) == 25  # 0.5 s at 50 fps
+    jaw = message.shapes.index("jawOpen")
+    assert frames[2, jaw] < 10 and frames[10, jaw] > 100  # closed on the m, open on the ah
+    assert asyncio.run(MiniCPMSpeech(voice=None, heard=lambda: "")._mouth(audio.tobytes())) is None  # no lip-sync

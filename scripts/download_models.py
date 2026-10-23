@@ -1,7 +1,7 @@
 """Download model weights into models/<repo-name>/ inside the repo, so nothing lands in ~/.cache.
 
 Usage:
-    uv run python -m scripts.download_models            # every configured model (brains, senses, Parakeet)
+    uv run python -m scripts.download_models            # every configured model (brains, senses, Parakeet, lips)
     uv run python -m scripts.download_models <repo-id>  # any specific repo
 
 The senses model (MiniCPM-o) is converted to MLX at the configured bit width. The mlx-community conversions
@@ -72,6 +72,20 @@ def affect() -> None:
     print(f"done: {target}", flush=True)
 
 
+def lips() -> None:
+    """The phoneme recogniser her lips are timed by (server/voice/mouth.py), exported to ONNX so the server needs no
+    PyTorch. The export runs in a throwaway environment with PyTorch (scripts/export_mouth_model.py)."""
+    repo = load_config()["senses"]["mouth"]["model"]
+    target = local_model_path(repo)
+    if (target / "model.onnx").exists():
+        print(f"{target}/model.onnx already exported", flush=True)
+        return
+    download(repo, allow_patterns=["model.safetensors", "*.json"])
+    subprocess.run(["uv", "run", "--no-project", "--with", "torch", "--with", "transformers", "--with", "onnx",
+                    "--with", "onnxscript", "python", str(repo_path("scripts/export_mouth_model.py")), str(target)],
+                   check=True)
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         for repo in sys.argv[1:]:
@@ -84,3 +98,4 @@ if __name__ == "__main__":
         senses()
         download(load_config()["senses"]["hearing"]["parakeet"]["model"])
         affect()
+        lips()

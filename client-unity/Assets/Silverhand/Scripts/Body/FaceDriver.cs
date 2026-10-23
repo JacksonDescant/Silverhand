@@ -14,8 +14,9 @@ namespace Silverhand.Body
     /// - the recorded face of the conversation her body is playing (BEAT, scripts/avatar/beat_segments.py ->
     ///   face.json): brows, blinks, squints, cheeks and smiles from the same moment as her body's motion, crossfaded
     ///   with it. Her jaw and lips never come from the recording: they follow her own voice;
-    /// - her jaw and lips follow the loudness of her voice (a stand-in until viseme lip-sync, docs/m5-body.md
-    ///   Phase 5);
+    /// - her jaw and lips shape the sounds she's making: `mouth` tracks from the Mac (server/voice/mouth.py), played in
+    ///   time with her voice by MouthTracks. Without one (the Mac can't time them, or one is late), they follow the
+    ///   loudness of her voice;
     /// - her upper lids follow her eyes: down when she looks down, up when she looks up;
     /// - `emotion` messages from the Mac ease her face into a preset (smile for warm, brows down for irritated…)
     ///   that relaxes toward neutral over time, since nobody holds an expression for a whole conversation;
@@ -72,6 +73,7 @@ namespace Silverhand.Body
         bool _secondBlink;
         VoiceMeter _meter;
         float _jaw;
+        readonly MouthTracks _mouth = new();
 
         // The recording: per clip, frames x shapes bytes; the shapes she takes, as (column, name).
         readonly Dictionary<string, byte[]> _clips = new();
@@ -145,6 +147,15 @@ namespace Silverhand.Body
 
         void OnMessage(object message)
         {
+            switch (message)
+            {
+                case Mouth mouth:
+                    _mouth.Add(mouth, AudioSettings.dspTime);
+                    return;
+                case SpeakingState { State: SpeakingStateState.Interrupted }:
+                    _mouth.Clear();
+                    return;
+            }
             if (message is not Protocol.Emotion emotion || !Emotions.TryGetValue(emotion.Name, out var preset))
                 return;
             _target.Clear();
@@ -168,13 +179,20 @@ namespace Silverhand.Body
 
             var recorded = Recording();
 
-            // Voice: jaw and a little lip movement follow loudness, with a quick attack and a slower release.
+            // Voice: her mouth shapes the sounds she's making, from the Mac's track; failing that, jaw and a little lip
+            // movement follow loudness, with a quick attack and a slower release.
+            if (_meter != null)
+                while (_meter.Onsets.TryDequeue(out var onset))
+                    _mouth.Onset(onset);
             var level = _meter != null ? Mathf.Clamp01(_meter.Level * 6f) : 0f;
             _jaw = level > _jaw ? Mathf.Lerp(_jaw, level, Time.deltaTime * 25f) : Mathf.Lerp(_jaw, level, Time.deltaTime * 12f);
-            Add("jawOpen", _jaw * jawAtFullVoice);
-            Add("mouthFunnel", _jaw * 0.15f);
-            Add("mouthLowerDownLeft", _jaw * 0.2f);
-            Add("mouthLowerDownRight", _jaw * 0.2f);
+            if (!_mouth.Sample(AudioSettings.dspTime, Add))
+            {
+                Add("jawOpen", _jaw * jawAtFullVoice);
+                Add("mouthFunnel", _jaw * 0.15f);
+                Add("mouthLowerDownLeft", _jaw * 0.2f);
+                Add("mouthLowerDownRight", _jaw * 0.2f);
+            }
 
             Lids();
             if (!recorded)  // the recording blinks on its own

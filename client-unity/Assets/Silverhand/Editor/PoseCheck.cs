@@ -206,6 +206,95 @@ namespace Silverhand.Editor
         }
 
         /// <summary>
+        /// Her lips on her recorded replies (`make quest-mouth`, after scripts/mouth_check.py wrote the tracks): her face
+        /// close up at 30 fps, with the jaw that followed only her loudness on the left and the lip-sync track
+        /// (server/voice/mouth.py) on the right. Frames go to client-unity/Imports/Checks/mouth/&lt;reply&gt;/, which
+        /// scripts/mouth_check.py --video puts together with her voice.
+        /// </summary>
+        public static void Mouth()
+        {
+            var dir = Path.GetFullPath(Path.Combine("Imports", "Checks", "mouth"));
+            var files = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.json").OrderBy(f => f).ToArray() : Array.Empty<string>();
+            if (files.Length == 0)
+                throw new InvalidOperationException($"no tracks in {dir}: run `uv run python -m scripts.mouth_check` first");
+            ShaderUtil.allowAsyncCompilation = false;
+            EditorSceneManager.OpenScene(SceneBuilder.ScenePath);
+            var her = UnityEngine.Object.FindFirstObjectByType<HumanoidBody>()?.gameObject
+                      ?? throw new InvalidOperationException("no humanoid her in the scene: make quest-scene first");
+            her.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            her.transform.localScale = Vector3.one;
+            var animator = her.GetComponent<Animator>();
+            AssetDatabase.LoadAllAssetsAtPath($"{BodyAnimation.MocapDir}/calm_00.fbx").OfType<AnimationClip>()
+                .FirstOrDefault(c => !c.name.StartsWith("__preview__"))?.SampleAnimation(her, 0f);
+            var face = her.GetComponentsInChildren<SkinnedMeshRenderer>().First(r => r.sharedMesh.blendShapeCount > 0);
+            var light = UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None).First(l => l.type == LightType.Directional);
+            light.transform.rotation = Quaternion.Euler(0f, 180f, 0f) * light.transform.rotation;  // onto her face
+            var eyes = (animator.GetBoneTransform(HumanBodyBones.LeftEye).position + animator.GetBoneTransform(HumanBodyBones.RightEye).position) / 2f;
+            var centre = eyes + Vector3.down * 0.06f;
+            const int tileWidth = 480, tileHeight = 576;
+            var camera = new GameObject("Mouth Camera").AddComponent<Camera>();
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(0.42f, 0.4f, 0.38f);
+            camera.nearClipPlane = 0.05f;
+            camera.fieldOfView = 2f * Mathf.Atan(0.3f / 2f / 0.6f) * Mathf.Rad2Deg;  // 30 cm tall at 60 cm
+            camera.transform.position = centre + Vector3.forward * 0.6f;
+            camera.transform.LookAt(centre);
+            var target = new RenderTexture(tileWidth, tileHeight, 24) { antiAliasing = 4 };
+            camera.targetTexture = target;
+            var baked = new Mesh();
+            var still = new GameObject("Her (baked)");
+            still.transform.SetPositionAndRotation(face.transform.position, face.transform.rotation);
+            still.AddComponent<MeshFilter>().sharedMesh = baked;
+            still.AddComponent<MeshRenderer>().sharedMaterials = face.sharedMaterials;
+            face.enabled = false;
+            var frame = new Texture2D(tileWidth * 2, tileHeight, TextureFormat.RGB24, false);
+            var shot = new Texture2D(tileWidth, tileHeight, TextureFormat.RGB24, false);
+
+            void Render(IEnumerable<(string shape, float weight)> weights, int column)
+            {
+                for (var i = 0; i < face.sharedMesh.blendShapeCount; i++)
+                    face.SetBlendShapeWeight(i, 0f);
+                foreach (var (shape, weight) in weights)
+                    if (face.sharedMesh.GetBlendShapeIndex(shape) is var index and >= 0)
+                        face.SetBlendShapeWeight(index, Mathf.Clamp01(weight) * 100f);
+                face.BakeMesh(baked, true);
+                baked.RecalculateBounds();
+                camera.Render();
+                RenderTexture.active = target;
+                shot.ReadPixels(new Rect(0, 0, tileWidth, tileHeight), 0, 0);
+                RenderTexture.active = null;
+                frame.SetPixels(column * tileWidth, 0, tileWidth, tileHeight, shot.GetPixels());
+            }
+
+            camera.Render();  // the first render of a material can miss its textures
+            foreach (var file in files)
+            {
+                var data = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(file));
+                var fps = (float)data["fps"]!;
+                var shapes = data["shapes"]!.Select(t => (string)t).ToArray();
+                var bytes = Convert.FromBase64String((string)data["frames"]!);
+                var count = bytes.Length / shapes.Length;
+                var loud = data["loudness"]!;
+                var loudShapes = loud["shapes"]!.Select(t => (string)t).ToArray();
+                var loudFrames = loud["frames"]!.Select(f => f.Select(v => (float)v).ToArray()).ToArray();
+                var outDir = Path.Combine(dir, Path.GetFileNameWithoutExtension(file));
+                if (Directory.Exists(outDir))
+                    Directory.Delete(outDir, true);
+                Directory.CreateDirectory(outDir);
+                for (var i = 0; i < loudFrames.Length; i++)
+                {
+                    Render(loudShapes.Select((shape, c) => (shape, loudFrames[i][c])), 0);
+                    var at = Mathf.Min(i / 30f * fps, count - 1);
+                    var a = (int)at;
+                    var b = Mathf.Min(a + 1, count - 1);
+                    Render(shapes.Select((shape, c) => (shape, Mathf.Lerp(bytes[a * shapes.Length + c], bytes[b * shapes.Length + c], at - a) / 255f)), 1);
+                    File.WriteAllBytes(Path.Combine(outDir, $"{i:00000}.png"), frame.EncodeToPNG());
+                }
+                Debug.Log($"[Silverhand] mouth check {Path.GetFileNameWithoutExtension(file)}: {loudFrames.Length} frames -> {outDir}");
+            }
+        }
+
+        /// <summary>
         /// A strip of frames of one clip on her, close up (`make quest-strip CLIP=talk_00 FROM=2 STEP=0.1 FRAMES=8
         /// PART=chest`), for what only shows over time: her chest moving with each word, her fingers curling. PART is
         /// chest (front and side) or hands (right and left, each followed). It logs, per frame, how her chest and

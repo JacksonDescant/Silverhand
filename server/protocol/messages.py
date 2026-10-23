@@ -134,6 +134,19 @@ class Emotion(BaseModel):
     intensity: float = 1.0
 
 
+class Mouth(BaseModel):
+    """Her lips for one chunk of her voice (server/voice/mouth.py): mouth-shape weights over time, from the sounds
+    she makes in it. The headset starts it when the chunk's first sound plays, on its own audio clock, and re-syncs at
+    each later onset."""
+
+    type: Literal["mouth"] = "mouth"
+    fps: float
+    onsets: list[float] = Field(description="seconds into the chunk's audio where a sound starts after a pause; "
+                                            "the first is its first sound")
+    shapes: list[str] = Field(description="her face shapes, in the order of each frame's weights")
+    frames: str = Field(description="base64: one byte per shape per frame (0..255 = 0..1), frame after frame")
+
+
 class SpeakingState(BaseModel):
     """Brackets her voice, so the client can run speech gestures and knows when she was cut off."""
 
@@ -142,9 +155,9 @@ class SpeakingState(BaseModel):
 
 
 ClientMessage = Annotated[Hello | HeadPose | Room | BodyState | IntentStatus, Field(discriminator="type")]
-ServerMessage = Annotated[Intent | Emotion | SpeakingState, Field(discriminator="type")]
+ServerMessage = Annotated[Intent | Emotion | Mouth | SpeakingState, Field(discriminator="type")]
 CLIENT_MESSAGES: tuple[type[BaseModel], ...] = (Hello, HeadPose, Room, BodyState, IntentStatus)
-SERVER_MESSAGES: tuple[type[BaseModel], ...] = (Intent, Emotion, SpeakingState)
+SERVER_MESSAGES: tuple[type[BaseModel], ...] = (Intent, Emotion, Mouth, SpeakingState)
 
 _client = TypeAdapter(ClientMessage)
 _server = TypeAdapter(ServerMessage)

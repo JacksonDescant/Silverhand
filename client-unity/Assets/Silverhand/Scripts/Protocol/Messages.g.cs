@@ -135,6 +135,20 @@ namespace Silverhand.Protocol
         [JsonProperty("intensity")] public float Intensity = 1.0f;
     }
 
+    /// <summary>Her lips for one chunk of her voice (server/voice/mouth.py): mouth-shape weights over time, from the sounds she makes in it. The headset starts it when the chunk's first sound plays, on its own audio clock, and re-syncs at each later onset.</summary>
+    [Serializable]
+    public class Mouth
+    {
+        [JsonProperty("type")] public string Type = "mouth";
+        [JsonProperty("fps")] public float Fps;
+        /// <summary>seconds into the chunk's audio where a sound starts after a pause; the first is its first sound</summary>
+        [JsonProperty("onsets")] public List<float> Onsets;
+        /// <summary>her face shapes, in the order of each frame's weights</summary>
+        [JsonProperty("shapes")] public List<string> Shapes;
+        /// <summary>base64: one byte per shape per frame (0..255 = 0..1), frame after frame</summary>
+        [JsonProperty("frames")] public string Frames;
+    }
+
     /// <summary>Brackets her voice, so the client can run speech gestures and knows when she was cut off.</summary>
     [Serializable]
     public class SpeakingState
@@ -226,6 +240,7 @@ namespace Silverhand.Protocol
             {
                 case "intent": return obj.ToObject<Intent>();
                 case "emotion": return obj.ToObject<Emotion>();
+                case "mouth": return obj.ToObject<Mouth>();
                 case "speaking_state": return obj.ToObject<SpeakingState>();
                 default: return null;
             }

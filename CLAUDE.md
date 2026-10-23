@@ -62,7 +62,7 @@ Transport:
 | Memory | Mem0 (local mode) + Qdrant embedded + Qwen3-Embedding-0.6B (MLX); `data/companion.db` for episodes/diary/relationship summary | DIY SQLite (FTS5 + sqlite-vec) |
 | Headset transport | LiveKit Unity SDK 2.1 + Pipecat `LiveKitTransport` + local `livekit-server` (passed on the Quest 3S, 2026-10-16) | Pipecat WebSocket transport |
 | Avatar (free only) | **MetaHuman** (UE 5.8 on the Mac → face baked to ARKit shapes in Blender → Unity, LOD2–3; `docs/avatar-pipeline.md`) | MetaPerson Creator; Microsoft Rocketbox (MIT) |
-| Lip-sync (client) | uLipSync on her incoming voice audio | Server-generated, timestamped ARKit/viseme curves over the data channel |
+| Lip-sync | **Server-side phonemes** from her own audio (`bookbot/wav2vec2-ljspeech-gruut`, Apache-2.0, ONNX on the CPU) → visemes with coarticulation → `mouth` tracks of her ARKit + speech shapes, anchored on the headset to her voice's onsets (since 2026-10-22, decisions row 31) | uLipSync on her incoming voice audio; NVIDIA Audio2Face-3D ONNX (SDK is CUDA-only) |
 | Full-duplex | Watch-list only: MiniCPM-o duplex via llama.cpp-omni, but only MiniCPM's own LLM can drive it (PLAN.md M8) | — |
 
 These were chosen in September 2026 and revised on 2026-09-24 and 2026-10-16; see `docs/decisions.md` for the reasoning and sources. The ecosystem moves fast. **Before installing any model or package, check its current name, repo, and Apple Silicon support.** If something has been superseded or broken, tell the user rather than silently substituting.

@@ -46,6 +46,14 @@ SHAPES: dict[str, dict[str, float]] = {
     "mouthRollLower": {"mouthLowerLipRollInL": 1, "mouthLowerLipRollInR": 1},
     "mouthRollUpper": {"mouthUpperLipRollInL": 1, "mouthUpperLipRollInR": 1},
     "browInnerUp": {"browRaiseInL": 1, "browRaiseInR": 1},
+    # Speech shapes ARKit doesn't have, for her lips (server/voice/mouth.py): the lower lip under the upper teeth (f, v),
+    # lips pushed forward (sh, ch, r, w), lips tightened (p, b, m), corners drawn in (o, oo), the tongue (t, d, n, l, th).
+    "mouthLowerLipBite": {"mouthLowerLipBiteL": 1, "mouthLowerLipBiteR": 1},
+    "mouthLipsTowards": {"mouthLipsTowardsUL": 1, "mouthLipsTowardsUR": 1, "mouthLipsTowardsDL": 1, "mouthLipsTowardsDR": 1},
+    "mouthLipsTighten": {"mouthLipsTightenUL": 1, "mouthLipsTightenUR": 1, "mouthLipsTightenDL": 1, "mouthLipsTightenDR": 1},
+    "mouthCornerNarrow": {"mouthCornerNarrowL": 1, "mouthCornerNarrowR": 1},
+    "tongueTipUp": {"tongueTipUp": 1},
+    "tongueOut": {"tongueOut": 1},
 }
 for side, s in (("Left", "L"), ("Right", "R")):
     SHAPES |= {

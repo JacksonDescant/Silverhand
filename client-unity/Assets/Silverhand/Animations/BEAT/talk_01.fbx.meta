@@ -23,8 +23,10 @@ ModelImporter:
       retargeting quality.\n\t'Spine1' is inbetween humanoid transforms and has rotation
       animation that will be discarded.\n\t'Neck1' is inbetween humanoid transforms
       and has rotation animation that will be discarded.\n\t'RightHandRing' is inbetween
-      humanoid transforms and has rotation animation that will be discarded.\n\t'RightHandIndex'
+      humanoid transforms and has rotation animation that will be discarded.\n\t'RightHandPinky'
+      is inbetween humanoid transforms and has rotation animation that will be discarded.\n\t'RightHandIndex'
       is inbetween humanoid transforms and has rotation animation that will be discarded.\n\t'LeftHandRing'
+      is inbetween humanoid transforms and has rotation animation that will be discarded.\n\t'LeftHandPinky'
       is inbetween humanoid transforms and has rotation animation that will be discarded.\n\t'LeftHandIndex'
       is inbetween humanoid transforms and has rotation animation that will be discarded.\n"
     animationRetargetingWarnings: 

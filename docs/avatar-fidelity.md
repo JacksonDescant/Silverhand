@@ -99,4 +99,5 @@ here:
    and AO from the MetaHuman maps; lips with their own gloss.
 5. **Detail:** ~~face LOD and ASTC 4×4~~ done (step 2); still to do: a textured shirt, and body/clothes LOD0 if
    the headset allows.
-6. **Mouth:** viseme lip-sync (uLipSync) on her voice.
+6. ~~**Mouth**~~: done 2026-10-22, from the sounds in her own voice on the Mac rather than uLipSync on the headset
+   (protocol/README.md "Mouth", decisions row 31). Before/after videos: `make quest-mouth`.

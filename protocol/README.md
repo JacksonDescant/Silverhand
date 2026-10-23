@@ -106,6 +106,7 @@ for the whole session (label plus index, in a deterministic order).
 |---|---|
 | `intent` | `id`, `layer`, `action`, `target` (`kind`: user, anchor, point; `anchor` or `point`), `name` (gesture), `speed` (slow, normal, brisk), `duration` (s; gaze: 0 = until replaced; gesture: how long its stroke is held), `lead` (s; gesture: until its stroke should land, 0 = no word to land on), `source` (brain, director) |
 | `emotion` | `name`, `intensity` (0–1). Applies until the next one. |
+| `mouth` | `fps`, `onsets` (s into the chunk's audio where a sound starts after a pause), `shapes` (face shape names), `frames` (base64, one byte per shape per frame, 0..255 = 0..1). One per chunk of her voice; see "Mouth" below. |
 | `speaking_state` | `state`: started, stopped, interrupted |
 
 **Layers.** Each action belongs to one layer, and a new intent replaces the current one **on its layer only**, so a
@@ -127,6 +128,23 @@ placement) and `speaking_state` go out immediately. The headset's audio playout 
 may land a little early.
 
 **Cut off.** On `speaking_state: interrupted` the headset lets every gesture go (0.2 s), and her body stops talking.
+
+## Mouth
+
+Her lips follow the sounds she makes (`server/voice/mouth.py`). When a chunk of her voice is complete on the Mac
+(well before most of it plays: her voice is made faster than real time), a phoneme recogniser runs over its audio on
+the CPU (`bookbot/wav2vec2-ljspeech-gruut`, exported to ONNX by `make models`; ~30-40 ms per second of voice). Each
+sound becomes a viseme, a mouth target over her face shapes: her ARKit-named shapes plus speech shapes baked for this
+(`mouthLowerLipBite` for f/v, `mouthLipsTowards`, `mouthLipsTighten`, `mouthCornerNarrow`, `tongueTipUp`,
+`tongueOut`). Targets blend by dominance (Cohen-Massaro): lips close fully for p/b/m and touch the teeth for f/v,
+rounding starts early, tongue consonants borrow their lips from the vowels around them. The mouth leads the sound by
+`senses.mouth.lead` (0.04 s). The track goes out at once as an urgent message, ahead of the chunk's queued audio.
+
+Messages and audio reach the headset by different paths, so the headset (`MouthTracks`) never plays a track from
+when it arrives: `VoiceMeter` marks each moment a sound starts after 0.15 s of quiet on the audio clock, a track
+starts at the onset its chunk's first sound makes, and each later onset it lists pulls it back in step. A track that
+arrives after its chunk began is anchored to the latest onset. Without a track her jaw follows her loudness, as
+before. `make quest-mouth` renders her face on her recorded replies, before and after, with her voice.
 
 ## Motions
 

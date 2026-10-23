@@ -102,6 +102,12 @@ and `clip_end` were measured from the right hand's height and reach in the clip 
 `prep` and `retract` match the peaks of its curve in `BoneGestures.Apply`. `make quest-gestures` renders every bone
 gesture at its stroke.
 
+## Her mouth: the sounds she makes
+
+Her lips follow the phonemes in her own voice, worked out on the Mac and played in time with her audio on the headset
+(protocol/README.md "Mouth"). The viseme targets in `server/voice/mouth.py` (`TARGETS`) are tuned by eye with
+`make quest-mouth`, which renders her face on her recorded replies next to the old loudness-only jaw.
+
 ## Her face: recorded with her body (BEAT)
 
 BEAT captured the speaker's face too: ARKit blendshape weights at 60 fps, in each recording's `.json` (34 MB

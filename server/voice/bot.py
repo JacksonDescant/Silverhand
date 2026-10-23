@@ -47,7 +47,7 @@ from server.body.world import WorldState
 from server.brain.client import BrainClient
 from server.brain.prompt import load_stable_prefix
 from server.config import load_config, local_model_path, repo_path, senses_model_dir
-from server.voice import minicpm, mlx_thread
+from server.voice import minicpm, mlx_thread, mouth
 from server.voice.body import BodyBridge
 from server.voice.brain import BrainProcessor, GreetFrame
 from server.voice.hearing import Hearing, load_parakeet, minicpm_ears, parakeet_ears
@@ -94,6 +94,17 @@ def ears() -> dict:
 
 
 @lru_cache(maxsize=1)
+def load_lips() -> mouth.Recogniser | None:
+    """The phoneme recogniser her lips are timed by (server/voice/mouth.py), shared by every session."""
+    lips = load_config()["senses"]["mouth"]
+    model_dir = local_model_path(lips["model"])
+    if not (model_dir / "model.onnx").exists():
+        logger.warning(f"{model_dir}/model.onnx is missing (`make models`): her lips follow only her loudness")
+        return None
+    return mouth.Recogniser(model_dir, threads=lips["threads"])
+
+
+@lru_cache(maxsize=1)
 def load_affect() -> AffectModel | None:
     model_dir = repo_path(load_config()["senses"]["tone"]["affect_model"])
     if not (model_dir / "model.onnx").exists():
@@ -130,10 +141,11 @@ def build_stages() -> VoiceStages:
         body_context=world.context,
     )
     body = BodyBridge(world=world, cfg=cfg["body"], log_path=brain.session.path.with_suffix(".body.jsonl"))
-    speech_cfg = cfg["senses"]["speech"]
+    speech_cfg, lips = cfg["senses"]["speech"], cfg["senses"]["mouth"]
     speech = MiniCPMSpeech(voice=load_voice(), heard=lambda: brain.replying_to, chunk_growth=speech_cfg["chunk_growth"],
                            first_chunk_min=speech_cfg["first_chunk_min"], speed=speech_cfg["speed"],
-                           pace=speech_cfg["pace"], sentence_gap=speech_cfg["sentence_gap"])
+                           pace=speech_cfg["pace"], sentence_gap=speech_cfg["sentence_gap"],
+                           lips=load_lips(), lips_fps=lips["fps"], lips_lead=lips["lead"])
     vad, turn = cfg["turn"]["vad"], cfg["turn"]["smart_turn"]
     user_agg, assistant_agg = LLMContextAggregatorPair(
         LLMContext(),  # only carries the user's words to the brain; the brain keeps the real history

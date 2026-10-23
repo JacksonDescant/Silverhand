@@ -18,8 +18,12 @@ frames of the chunk it falls in, at its character-proportional place in that chu
 transport sends messages in order with the audio it plays, so a shrug lands within about a word of where she
 wrote it. The chunk's length is estimated from its text until MiniCPM's last speech token, then known exactly.
 Cues after her last word go out once her last audio has.
+
+Her lips (server/voice/mouth.py): once a chunk's audio is complete, the sounds in it become a `mouth` track, sent at
+once, ahead of the chunk's audio still queued to play. The headset anchors it to the chunk's sounds as they play.
 """
 
+import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing
 
@@ -32,13 +36,15 @@ from pipecat.frames.frames import (
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     OutputTransportMessageFrame,
+    OutputTransportMessageUrgentFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.settings import TTSSettings
 from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
 
-from server.voice import minicpm, mlx_thread
+from server.protocol.messages import Mouth, to_wire
+from server.voice import minicpm, mlx_thread, mouth
 from server.voice.aggregation import GrowingChunkAggregator
 from server.voice.body import SpeechCueFrame
 from server.voice.pacing import Stretch
@@ -125,7 +131,7 @@ def interleave_cues(pcm: bytes, start: int, length: int, cues: list[SpeechCueFra
 class MiniCPMSpeech(TTSService):
     def __init__(self, *, voice: minicpm.Voice, heard: Callable[[], str], chunk_growth: float = 3.0,
                  first_chunk_min: int = 15, speed: float = 1.0, pace: str = "mel", sentence_gap: float = 0.2,
-                 **kwargs):
+                 lips: mouth.Recogniser | None = None, lips_fps: float = 50.0, lips_lead: float = 0.04, **kwargs):
         settings = TTSSettings(model="MiniCPM-o-4_5", voice="reference", language=Language.EN)
         super().__init__(push_start_frame=True, push_stop_frames=True, sample_rate=minicpm.SAMPLE_RATE,
                          settings=settings, **kwargs)
@@ -141,6 +147,7 @@ class MiniCPMSpeech(TTSService):
         self._cues: list[SpeechCueFrame] = []  # body cues of the reply in progress, not yet sent
         self._voiced = 0  # characters of the reply's text handed to her voice so far
         self._last_chunk = False  # the chunk being voiced is the reply's last
+        self._lips, self._lips_fps, self._lips_lead = lips, lips_fps, lips_lead  # her mouth tracks; None: no lip-sync
 
     def can_generate_metrics(self) -> bool:
         return True
@@ -162,6 +169,13 @@ class MiniCPMSpeech(TTSService):
         for cue in self._cues:  # the reply ended with tags after a chunk was already voiced: after its audio
             await super().process_frame(OutputTransportMessageFrame(message=cue.message), direction)
         self._cues = []
+
+    async def _mouth(self, pcm: bytes) -> dict | None:
+        """A chunk's `mouth` message from its audio, worked out off the event loop; None without lip-sync."""
+        if self._lips is None or not pcm:
+            return None
+        track = await asyncio.to_thread(mouth.track, self._lips, pcm, minicpm.SAMPLE_RATE, self._lips_fps, self._lips_lead)
+        return to_wire(Mouth(fps=track.fps, onsets=track.onsets, shapes=mouth.SHAPES, frames=mouth.encode(track.weights)))
 
     def _take_cues(self, length: int) -> tuple[int, int, list[SpeechCueFrame]]:
         """(where this chunk starts in the reply, its length, the cues that fall in it)."""
@@ -212,10 +226,13 @@ class MiniCPMSpeech(TTSService):
             return
         logger.debug(f"speaking: {text}")
         cues = CueTimer(*self._take_cues(len(text.strip())))
+        voiced = bytearray()  # the chunk's own audio, without a pause put in before it
         try:
             await self.start_tts_usage_metrics(text)
             async with aclosing(self._audio(text, context_id)) as audio:
                 async for pcm, total in audio:
+                    if total is not None:
+                        voiced += pcm
                     for part in [pcm] if total is None else cues.place(pcm, total):
                         if isinstance(part, dict):
                             yield OutputTransportMessageFrame(message=part)
@@ -225,6 +242,8 @@ class MiniCPMSpeech(TTSService):
                         ):
                             await self.stop_ttfb_metrics()
                             yield frame
+            if (lips := await self._mouth(bytes(voiced))) is not None:
+                yield OutputTransportMessageUrgentFrame(message=lips)
             for message in cues.rest():
                 yield OutputTransportMessageFrame(message=message)
         except Exception as e:

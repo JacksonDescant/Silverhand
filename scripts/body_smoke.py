@@ -16,6 +16,7 @@ Timings go to data/metrics/body-smoke.jsonl. Needs `make server` and `make livek
 """
 
 import asyncio
+import base64
 import json
 import statistics
 import subprocess
@@ -227,6 +228,9 @@ def describe(message: dict) -> str:
         return f"{message['source']}:{what}{f' → {where}' if where else ''}"
     if message["type"] == "emotion":
         return f"emotion:{message['name']}"
+    if message["type"] == "mouth":
+        frames = len(base64.b64decode(message["frames"])) // max(len(message["shapes"]), 1)
+        return f"mouth: {frames / message['fps']:.1f} s of lips, onsets {[round(o, 2) for o in message['onsets']]}"
     return f"speaking:{message['state']}"
 
 
