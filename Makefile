@@ -1,4 +1,4 @@
-.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-mouth quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-hands quest-mouth quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -71,6 +71,9 @@ quest-poses:  ## render her in a few frames of some clips (SILVERHAND_POSE_CLIPS
 
 quest-faces:  ## render her face as the headset resolves it (SILVERHAND_PPD=20) to client-unity/Imports/Checks/faces.png (docs/avatar-fidelity.md)
 	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Faces
+
+quest-hands:  ## her hands relaxed, in a fist, and turned palm down and up -> client-unity/Imports/Checks/hands.png
+	$(UNITY) -batchmode -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.PoseCheck.Hands
 
 quest-mouth:  ## her lips on her recorded replies, before and after lip-sync (server/voice/mouth.py) -> data/mouth-check/reply-N.mp4
 	uv run python -m scripts.mouth_check

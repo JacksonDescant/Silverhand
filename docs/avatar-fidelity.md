@@ -87,6 +87,21 @@ away): 72 fps throughout, GPU load 40% (35% at the baseline). Eye buffers are 16
 degree, which matches what `make quest-faces` assumes. There's still plenty of room for the eye, lighting and skin
 steps.
 
+## Hands (2026-10-22)
+
+The user saw her hands "folded in on themselves". Two causes were candidates:
+- **Her finger motion:** BEAT's finger capture splays and hyper-extends her fingers and cups her palms backwards
+  (`make quest-strip PART=hands`). This was it: the Fingers layer now holds her hands 75% relaxed
+  (docs/animations.md, commit 5ace6d7).
+- **Her hand skinning:** the build folds Epic's finger crease and bulge helpers and forearm twist joints into the
+  nearest kept joint (at body LOD1, about half the forearm and hand weight sat on folded joints). Tried: weights for
+  the forearms and hands interpolated from body LOD2 (authored for a skeleton without the helpers), plus the four
+  forearm twist joints kept and driven by the hand's turn. `make quest-hands` (relaxed, fist, palm down, palm up,
+  with the skin's mean stretch against rest) measured 2.5 / 7.8 / 2.9 / 2.9 % against 2.6 / 7.9 / 3.1 / 3.1 % for
+  the folded weights, and side-by-side renders in Blender looked the same in a fist; twisted, the twist joints spread
+  the turn but thinned the forearm. No visible gain for four more bones and a script, so it was reverted. Unity's
+  humanoid already splits a forearm turn between elbow and wrist.
+
 ## Plan
 
 In order of what the baseline shows. Each step gets a new `make quest-faces` and `make quest-perf` run, added

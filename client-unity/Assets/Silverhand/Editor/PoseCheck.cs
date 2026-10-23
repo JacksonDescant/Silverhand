@@ -206,6 +206,126 @@ namespace Silverhand.Editor
         }
 
         /// <summary>
+        /// Her hands in poses that show how they're skinned (`make quest-hands`): relaxed, a fist, and the forearm turned
+        /// palm down and palm up, each from the back of the hand and the side, with how much the skin of her forearm and
+        /// hand stretches in each (Distortion). Writes client-unity/Imports/Checks/hands.png.
+        /// </summary>
+        public static void Hands()
+        {
+            ShaderUtil.allowAsyncCompilation = false;
+            EditorSceneManager.OpenScene(SceneBuilder.ScenePath);
+            var her = UnityEngine.Object.FindFirstObjectByType<HumanoidBody>()?.gameObject
+                      ?? throw new InvalidOperationException("no humanoid her in the scene: make quest-scene first");
+            her.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+            var animator = her.GetComponent<Animator>();
+            var idle = AssetDatabase.LoadAllAssetsAtPath($"{BodyAnimation.ClipDir}/idle_breathing.fbx").OfType<AnimationClip>()
+                .First(c => !c.name.StartsWith("__preview__"));
+            var handler = new HumanPoseHandler(animator.avatar, her.transform);
+            var baked = new GestureSpike.Baked(her);
+            int Muscle(string name) => Array.IndexOf(HumanTrait.MuscleName, name);
+            void Set(ref HumanPose pose, string name, float value)
+            {
+                if (Muscle(name) is var m and >= 0)
+                    pose.muscles[m] = value;
+            }
+            var rows = new (string name, Action<HumanPose> shape)[]
+            {
+                ("relaxed", _ => { }),
+                ("fist", null),
+                ("palm down", null),
+                ("palm up", null),
+            };
+            const int tile = 360;
+            var camera = new GameObject("Hands Camera").AddComponent<Camera>();
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(0.42f, 0.4f, 0.38f);
+            camera.nearClipPlane = 0.02f;
+            camera.fieldOfView = 2f * Mathf.Atan(0.26f / 2f / 0.5f) * Mathf.Rad2Deg;  // 26 cm at 50 cm
+            var target = new RenderTexture(tile, tile, 24) { antiAliasing = 4 };
+            camera.targetTexture = target;
+            var sheet = new Texture2D(tile * 2, tile * rows.Length, TextureFormat.RGB24, false);
+            var shot = new Texture2D(tile, tile, TextureFormat.RGB24, false);
+            for (var r = 0; r < rows.Length; r++)
+            {
+                idle.SampleAnimation(her, 0.5f);
+                var pose = new HumanPose();
+                handler.GetHumanPose(ref pose);
+                // Her left arm forward at chest height, so the hand is clear of her body.
+                Set(ref pose, "Left Arm Down-Up", 0.1f);
+                Set(ref pose, "Left Arm Front-Back", 0.6f);
+                Set(ref pose, "Left Forearm Stretch", 0.3f);
+                foreach (var finger in new[] { "Thumb", "Index", "Middle", "Ring", "Little" })
+                    foreach (var j in new[] { "1", "2", "3" })
+                        if (rows[r].name == "fist")
+                            Set(ref pose, $"Left {finger} {j} Stretched", -1f);
+                if (rows[r].name == "palm down")
+                    Set(ref pose, "Left Forearm Twist In-Out", 1f);
+                if (rows[r].name == "palm up")
+                    Set(ref pose, "Left Forearm Twist In-Out", -1f);
+                handler.SetHumanPose(ref pose);
+                baked.Bake();
+                Debug.Log($"[Silverhand] hands check {rows[r].name}: forearm and hand skin stretched {Distortion(baked, her.GetComponentsInChildren<SkinnedMeshRenderer>().First(m => m.sharedMesh.blendShapeCount > 0)) * 100f:F1}% on average");
+                var hand = animator.GetBoneTransform(HumanBodyBones.LeftHand).position;
+                var wrist = (hand + animator.GetBoneTransform(HumanBodyBones.LeftLowerArm).position) / 2f;
+                var centre = Vector3.Lerp(wrist, hand, 0.7f);
+                var views = new[] { Vector3.up * 0.4f + her.transform.forward * 0.3f, -her.transform.right * 0.5f };
+                for (var v = 0; v < views.Length; v++)
+                {
+                    camera.transform.position = centre + views[v].normalized * 0.5f;
+                    camera.transform.LookAt(centre);
+                    camera.Render();
+                    camera.Render();
+                    RenderTexture.active = target;
+                    shot.ReadPixels(new Rect(0, 0, tile, tile), 0, 0);
+                    RenderTexture.active = null;
+                    sheet.SetPixels(v * tile, (rows.Length - 1 - r) * tile, tile, tile, shot.GetPixels());
+                }
+            }
+            var path = Path.Combine(Path.GetFullPath(Path.Combine("Imports", "Checks")), "hands.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllBytes(path, sheet.EncodeToPNG());
+            Debug.Log($"[Silverhand] hands check: {string.Join(" | ", rows.Select(x => x.name))} (back of the hand, side) -> {path}");
+        }
+
+        /// <summary>How much her left forearm and hand skin is stretched or squashed against her bind pose: the mean
+        /// |log| change of the length of each edge whose vertices her left lower arm, its twist joints, hand or fingers
+        /// mainly drive, after dividing out her overall scale. 0 = no distortion.</summary>
+        static float Distortion(GestureSpike.Baked baked, SkinnedMeshRenderer skin)
+        {
+            var mesh = skin.sharedMesh;
+            var rest = mesh.vertices;
+            var bones = baked.MainBones().ToArray();
+            var posed = baked.WorldVertices().ToArray();
+            var offset = 0;  // this skin's first vertex among all baked parts
+            foreach (var part in skin.transform.root.GetComponentsInChildren<SkinnedMeshRenderer>())
+            {
+                if (part == skin)
+                    break;
+                offset += part.sharedMesh.vertexCount;
+            }
+            bool Left(string bone) => bone.EndsWith("_l") && (bone.StartsWith("lowerarm") || bone.StartsWith("hand") ||
+                bone.StartsWith("thumb") || bone.StartsWith("index") || bone.StartsWith("middle") || bone.StartsWith("ring") || bone.StartsWith("pinky"));
+            var ratios = new List<float>();
+            var all = new List<float>();
+            var triangles = mesh.triangles;
+            for (var t = 0; t < triangles.Length; t += 3)
+                for (var e = 0; e < 3; e++)
+                {
+                    int a = triangles[t + e], b = triangles[t + (e + 1) % 3];
+                    var before = (rest[a] - rest[b]).magnitude;
+                    if (before < 1e-6f)
+                        continue;
+                    var ratio = Mathf.Log((posed[offset + a] - posed[offset + b]).magnitude / before);
+                    all.Add(ratio);
+                    if (Left(bones[offset + a]) && Left(bones[offset + b]))
+                        ratios.Add(ratio);
+                }
+            all.Sort();
+            var scale = all[all.Count / 2];  // the typical edge: her scale, not distortion
+            return ratios.Count == 0 ? 0f : ratios.Average(r => Mathf.Abs(r - scale));
+        }
+
+        /// <summary>
         /// Her lips on her recorded replies (`make quest-mouth`, after scripts/mouth_check.py wrote the tracks): her face
         /// close up at 30 fps, with the jaw that followed only her loudness on the left and the lip-sync track
         /// (server/voice/mouth.py) on the right. Frames go to client-unity/Imports/Checks/mouth/&lt;reply&gt;/, which
