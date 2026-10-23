@@ -135,18 +135,20 @@ class Emotion(BaseModel):
 
 
 class Mouth(BaseModel):
-    """Her lips for one chunk of her voice (server/voice/mouth.py): mouth-shape weights over time, from the sounds
-    she makes in it. On its own audio clock, the headset starts a reply's first chunk at its first sound, each later
-    one where the chunk before it ended plus `gap`, and re-syncs at each onset it hears."""
+    """Her lips for one section of a chunk of her voice (server/voice/mouth.py): mouth-shape weights over time, from
+    the sounds she makes in it. On its own audio clock, the headset starts a reply's first section at its first sound,
+    each later one where the one before it ended plus `gap`, and re-syncs at each onset it hears."""
 
     type: Literal["mouth"] = "mouth"
     fps: float
-    onsets: list[float] = Field(description="seconds into the chunk's audio where a sound starts after a pause; "
-                                            "the first is its first sound")
+    onsets: list[float] = Field(description="seconds into the section where a sound starts after a pause (a chunk's "
+                                            "first section: the first is the chunk's first sound); can be empty")
     shapes: list[str] = Field(description="her face shapes, in the order of each frame's weights")
     frames: str = Field(description="base64: one byte per shape per frame (0..255 = 0..1), frame after frame")
     gap: float = Field(-1.0, description="seconds of silence between the end of the reply's previous chunk and this "
-                                         "one's start; -1 for a reply's first chunk")
+                                         "one's start; -1 for a reply's first chunk; 0 for a chunk's later sections")
+    section: int = Field(0, description="which part of the chunk this is (sent while its audio is still being made): "
+                                        "0 for its first, which starts at the chunk's start; later ones follow on")
 
 
 class SpeakingState(BaseModel):

@@ -6,9 +6,12 @@ scripts/export_mouth_model.py) runs over it on the CPU, ~27 ms per second of voi
 in every 20 ms. Each sound is a viseme: a mouth target made of her face shapes (the ARKit-named ones, plus the speech
 shapes scripts/avatar/bake_face.py bakes for this). Neighbouring targets blend by dominance, after Cohen and Massaro:
 her lips round ahead of an "oo" across the consonants before it, close fully for p, b and m, and take their shape from
-the vowels around a t or a k. The result is sampled at `fps`, a little ahead of the sound (`lead`), and sent as one
-`mouth` message per chunk. The headset plays it from when the chunk's first sound plays on its own audio clock, not
-when the message lands, and re-syncs at every sound that follows a pause (`onsets`).
+the vowels around a t or a k. The result is sampled at `fps`, a little ahead of the sound (`lead`). It goes out in
+sections while the chunk's audio is still being made (`section`): a chunk's lips used to wait for its whole audio, so
+they reached the headset after the chunk had started playing (a reply's first by 0.2-0.9 s), and her jaw only followed
+her loudness until then. The headset plays them on its own audio clock, not from when they land: a reply's first at
+its first sound, each later one where the one before it ended, re-syncing at every sound that follows a pause
+(`onsets`).
 """
 
 import base64
@@ -247,6 +250,37 @@ class Track:
     @property
     def duration(self) -> float:
         return len(self.weights) / self.fps
+
+
+FIRST_SECTION = 1.0  # s of a chunk's audio made before its first section is sent
+SETTLE = 0.4  # s at the end of the audio made so far whose lips may still change with what follows
+
+
+def section(recogniser: Recogniser, audio: np.ndarray, rate: int, sent: int, fps: float = 50.0, lead: float = 0.04,
+            final: bool = False) -> tuple[Track, int] | None:
+    """The chunk's mouth from frame `sent` on, as far as the audio made so far (`audio`) settles it: to its end if
+    it's `final`, else to SETTLE seconds before it (the recogniser and the blending both look ahead). Recognised over
+    all the audio so far, so a section matches the whole chunk's track except for what that look-ahead changes.
+    Returns the section, its onsets counted from its own start, and the frame it ends at; None if nothing's settled
+    past `sent` yet."""
+    duration = len(audio) / rate
+    end = int(np.ceil(duration * fps)) if final else int((duration - SETTLE) * fps)
+    if end <= sent:
+        return None
+    weights = curves(recogniser.phones(audio, rate), duration, fps, lead)[sent:end]
+    start = sent / fps
+    found = [round(o - start, 3) for o in onsets(audio, rate) if start <= o < end / fps]
+    return Track(fps, found, weights), end
+
+
+def ease_in(weights: np.ndarray, previous: np.ndarray, frames: int = 3) -> np.ndarray:
+    """A section's first frames eased from the last frame of the section before. Worked out with more of the audio, the
+    two can disagree a little where they meet (1 join in 16 jumped more than 99% of her frame-to-frame motion)."""
+    out = weights.copy()
+    for i in range(min(frames, len(out))):
+        t = (i + 1) / (frames + 1)
+        out[i] = previous * (1 - t) + out[i] * t
+    return out
 
 
 def track(recogniser: Recogniser, pcm16: bytes, rate: int, fps: float = 50.0, lead: float = 0.04) -> Track:

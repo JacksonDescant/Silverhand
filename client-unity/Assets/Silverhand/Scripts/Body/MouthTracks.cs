@@ -5,16 +5,17 @@ using Silverhand.Protocol;
 namespace Silverhand.Body
 {
     /// <summary>
-    /// Her lips from the Mac (`mouth` messages, server/voice/mouth.py): one track of mouth-shape weights per chunk of her
-    /// voice, played in time with that chunk's sound on the audio clock. Messages and audio reach the headset by
-    /// different paths, and a track is sent only once its chunk is complete, so it often arrives after the chunk has
+    /// Her lips from the Mac (`mouth` messages, server/voice/mouth.py): tracks of mouth-shape weights, a few per chunk of
+    /// her voice (its sections, sent while its audio is still being made), played in time with its sound on the audio
+    /// clock. Messages and audio reach the headset by different paths, and a reply's first can arrive after it has
     /// started playing. Where each one goes:
     /// - a reply's first chunk starts at the reply's first sound: the first onset VoiceMeter heard since the last
     ///   track ended, less how late a reply's first sound tends to be heard: 0 to 0.14 s in captured sessions,
     ///   varying with the receiver's jitter buffer, so it's learnt from how far the next sound heard in that reply
     ///   pulls its track back in step;
-    /// - each later chunk follows the one before it, where that one ended plus the pause the Mac put in between
-    ///   (`gap`), whether or not its first sound is heard (with pauses of about 0.15 s, often not);
+    /// - each later one follows the one before it, where that one ended plus the pause the Mac put in between (`gap`;
+    ///   none between a chunk's sections), whether or not its first sound is heard (with pauses of about 0.15 s
+    ///   between chunks, often not);
     /// - every sound heard after a pause pulls the playing track back in step with the one it lists nearby, and a
     ///   track placed without hearing its first sound takes the first one heard soon after as that.
     /// Before, a track started only at an onset (or at the last one heard, if it came late): with most tracks late and
@@ -39,6 +40,8 @@ namespace Silverhand.Body
             public int Count;
             public double Received;
             public double Gap;  // after the reply's previous chunk; < 0 for its first
+            public bool ChunkStart;  // a chunk's first section: it starts where the chunk's sound does
+            public double FirstOnset => Onsets.Length > 0 ? Onsets[0] : 0;
             public double Duration => Count / Fps;
         }
 
@@ -65,8 +68,8 @@ namespace Silverhand.Body
             _pending.Enqueue(new Track
             {
                 Id = _received++,
-                Fps = message.Fps, Onsets = message.Onsets.Count > 0 ? message.Onsets.ToArray() : new[] { 0f },
-                Shapes = shapes, Frames = frames, Count = frames.Length / shapes.Length, Received = now, Gap = message.Gap,
+                Fps = message.Fps, Onsets = message.Onsets.ToArray(), Shapes = shapes, Frames = frames,
+                Count = frames.Length / shapes.Length, Received = now, Gap = message.Gap, ChunkStart = message.Section == 0,
             });
         }
 
@@ -88,9 +91,9 @@ namespace Silverhand.Body
                                 Snap(at - _active.Onsets[i]);
                             return;
                         }
-                    if (!_confirmed && t < _active.Onsets[0] + FirstSound)
+                    if (!_confirmed && _active.ChunkStart && t < _active.FirstOnset + FirstSound)
                     {
-                        _anchor = at - _active.Onsets[0];  // its first sound came late (her audio stalled?)
+                        _anchor = at - _active.FirstOnset;  // its first sound came late (her audio stalled?)
                         _confirmed = true;
                         _learning = false;
                         return;
@@ -155,7 +158,7 @@ namespace Silverhand.Body
                     var first = _heard.FindIndex(h => h > _lastEnd && h > now - track.Duration);
                     if (first < 0)
                         return;
-                    anchor = _heard[first] - _startLate - track.Onsets[0];
+                    anchor = _heard[first] - _startLate - track.FirstOnset;
                 }
                 _pending.Dequeue();
                 _active = track;

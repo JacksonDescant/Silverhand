@@ -106,7 +106,7 @@ for the whole session (label plus index, in a deterministic order).
 |---|---|
 | `intent` | `id`, `layer`, `action`, `target` (`kind`: user, anchor, point; `anchor` or `point`), `name` (gesture), `speed` (slow, normal, brisk), `duration` (s; gaze: 0 = until replaced; gesture: how long its stroke is held), `lead` (s; gesture: until its stroke should land, 0 = no word to land on), `source` (brain, director) |
 | `emotion` | `name`, `intensity` (0–1). Applies until the next one. |
-| `mouth` | `fps`, `onsets` (s into the chunk's audio where a sound starts after a pause), `shapes` (face shape names), `frames` (base64, one byte per shape per frame, 0..255 = 0..1), `gap` (s of silence between the reply's previous chunk and this one; -1 for its first). One per chunk of her voice; see "Mouth" below. |
+| `mouth` | `fps`, `onsets` (s into the chunk's audio where a sound starts after a pause), `shapes` (face shape names), `frames` (base64, one byte per shape per frame, 0..255 = 0..1), `gap` (s of silence between the reply's previous chunk and this one; -1 for its first; 0 between a chunk's sections), `section` (0 for a chunk's first). A few per chunk of her voice, sent while it's being made; see "Mouth" below. |
 | `speaking_state` | `state`: started, stopped, interrupted |
 
 **Layers.** Each action belongs to one layer, and a new intent replaces the current one **on its layer only**, so a
@@ -131,23 +131,27 @@ may land a little early.
 
 ## Mouth
 
-Her lips follow the sounds she makes (`server/voice/mouth.py`). When a chunk of her voice is complete on the Mac
-(well before most of it plays: her voice is made faster than real time), a phoneme recogniser runs over its audio on
+Her lips follow the sounds she makes (`server/voice/mouth.py`). While a chunk of her voice is being made on the Mac
+(much faster than it plays, a second of it at a time), a phoneme recogniser runs over the audio made so far on
 the CPU (`bookbot/wav2vec2-ljspeech-gruut`, exported to ONNX by `make models`; ~30-40 ms per second of voice). Each
 sound becomes a viseme, a mouth target over her face shapes: her ARKit-named shapes plus speech shapes baked for this
 (`mouthLowerLipBite` for f/v, `mouthLipsTowards`, `mouthLipsTighten`, `mouthCornerNarrow`, `tongueTipUp`,
 `tongueOut`). Targets blend by dominance (Cohen-Massaro): lips close fully for p/b/m and touch the teeth for f/v,
 rounding starts early, tongue consonants borrow their lips from the vowels around them. The mouth leads the sound by
-`senses.mouth.lead` (0.04 s). The track goes out at once as an urgent message, with `gap`: the pause put in before
-the chunk. It often arrives after its chunk has started playing (a reply's first track 0.2-0.9 s after her first
-sound, in captured sessions).
+`senses.mouth.lead` (0.04 s). Each chunk's lips go out in sections, as urgent messages (`LipSections` in
+`server/voice/speech.py`): once a second of its audio is made, again each time the audio made has doubled, and the
+rest when it's complete, each up to 0.4 s before the end of the audio so far (`mouth.SETTLE`: the recogniser and the
+blending look ahead), its first frames eased from where the last left off. The first carries `gap`, the pause put in
+before the chunk. Most sections reach the headset before it plays that far; a reply's first lands about 0.3 s after her
+first sound. (Whole chunks, sent once complete, arrived after they'd started playing: a reply's first by 0.2-0.9 s.)
 
 Messages and audio reach the headset by different paths, so the headset (`MouthTracks`) never plays a track from
 when it arrives, but on its audio clock. `VoiceMeter` marks each moment a sound starts by the same rule as the Mac
 (`onsets()`: a 10 ms frame 30 dB under her voice's peak after 0.15 s of quieter ones). A reply's first track starts
 at the reply's first sound (less how late that sound tends to be heard: 0-0.14 s, learnt from the next correction),
 each later one where the one before it ended plus its `gap`, whether or not its first sound is heard (chunks are
-about 0.15 s apart, so often not), and every onset a track lists pulls it back in step. Without a track her jaw
+about 0.15 s apart, so often not; a chunk's later sections start mid-sound), and every onset a track lists pulls it
+back in step. Without a track her jaw
 follows her loudness. `make quest-mouth` renders her face on her recorded replies, before and after, with her voice;
 `make quest-mouth-timing` replays a session captured by the fake headset (`body_smoke.py --recorded --capture`)
 through the headset's own code and scores how much of her voice had lips in time.

@@ -132,7 +132,8 @@ before/after videos (`make quest-mouth`) drive her face from the tracks directly
 headset times them. `make quest-mouth-timing` does: it replays a session the fake headset captured through the
 headset's onset detection and track timing, and scores the result against where each track really belongs (the
 Mac's lip-sync run on the audio as received). On one 84 s capture: lips in time with her voice 65% of the time,
-up to 83 ms early 24%, loudness only 10% (it was 0%, 0%, 100%).
+up to 83 ms early 24%, loudness only 10% (it was 0%, 0%, 100%). With each chunk's lips sent in sections while its
+audio is made (55 s capture): 81% in time, 13% off, 6% loudness, the first ~0.3 s of each reply.
 
 ## Her face: recorded with her body (BEAT)
 

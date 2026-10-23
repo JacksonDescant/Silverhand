@@ -135,20 +135,22 @@ namespace Silverhand.Protocol
         [JsonProperty("intensity")] public float Intensity = 1.0f;
     }
 
-    /// <summary>Her lips for one chunk of her voice (server/voice/mouth.py): mouth-shape weights over time, from the sounds she makes in it. On its own audio clock, the headset starts a reply's first chunk at its first sound, each later one where the chunk before it ended plus `gap`, and re-syncs at each onset it hears.</summary>
+    /// <summary>Her lips for one section of a chunk of her voice (server/voice/mouth.py): mouth-shape weights over time, from the sounds she makes in it. On its own audio clock, the headset starts a reply's first section at its first sound, each later one where the one before it ended plus `gap`, and re-syncs at each onset it hears.</summary>
     [Serializable]
     public class Mouth
     {
         [JsonProperty("type")] public string Type = "mouth";
         [JsonProperty("fps")] public float Fps;
-        /// <summary>seconds into the chunk's audio where a sound starts after a pause; the first is its first sound</summary>
+        /// <summary>seconds into the section where a sound starts after a pause (a chunk's first section: the first is the chunk's first sound); can be empty</summary>
         [JsonProperty("onsets")] public List<float> Onsets;
         /// <summary>her face shapes, in the order of each frame's weights</summary>
         [JsonProperty("shapes")] public List<string> Shapes;
         /// <summary>base64: one byte per shape per frame (0..255 = 0..1), frame after frame</summary>
         [JsonProperty("frames")] public string Frames;
-        /// <summary>seconds of silence between the end of the reply's previous chunk and this one's start; -1 for a reply's first chunk</summary>
+        /// <summary>seconds of silence between the end of the reply's previous chunk and this one's start; -1 for a reply's first chunk; 0 for a chunk's later sections</summary>
         [JsonProperty("gap")] public float Gap = -1.0f;
+        /// <summary>which part of the chunk this is (sent while its audio is still being made): 0 for its first, which starts at the chunk's start; later ones follow on</summary>
+        [JsonProperty("section")] public int Section = 0;
     }
 
     /// <summary>Brackets her voice, so the client can run speech gestures and knows when she was cut off.</summary>

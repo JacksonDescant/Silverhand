@@ -19,9 +19,10 @@ transport sends messages in order with the audio it plays, so a shrug lands with
 wrote it. The chunk's length is estimated from its text until MiniCPM's last speech token, then known exactly.
 Cues after her last word go out once her last audio has.
 
-Her lips (server/voice/mouth.py): once a chunk's audio is complete, the sounds in it become a `mouth` track, sent at
-once, often after the chunk has started playing. With it goes the pause put in before the chunk, so the headset can
-place it right after the chunk before; it re-syncs to the chunk's sounds as they play.
+Her lips (server/voice/mouth.py): while a chunk's audio is being made, the sounds in what's settled of it become
+`mouth` sections (LipSections), sent at once, mostly before the headset plays that far. With the first goes the pause
+put in before the chunk, so the headset can place it right after the chunk before, and the rest follow on; it
+re-syncs to the chunk's sounds as they play.
 """
 
 import asyncio
@@ -171,14 +172,8 @@ class MiniCPMSpeech(TTSService):
             await super().process_frame(OutputTransportMessageFrame(message=cue.message), direction)
         self._cues = []
 
-    async def _mouth(self, pcm: bytes, gap: float = -1.0) -> dict | None:
-        """A chunk's `mouth` message from its audio, worked out off the event loop; None without lip-sync. `gap`: the
-        silence put in between the reply's previous chunk and this one (-1 for its first)."""
-        if self._lips is None or not pcm:
-            return None
-        track = await asyncio.to_thread(mouth.track, self._lips, pcm, minicpm.SAMPLE_RATE, self._lips_fps, self._lips_lead)
-        return to_wire(Mouth(fps=track.fps, onsets=track.onsets, shapes=mouth.SHAPES, frames=mouth.encode(track.weights),
-                             gap=round(gap, 4)))
+    def _lip_sections(self) -> "LipSections | None":
+        return LipSections(self._lips, self._lips_fps, self._lips_lead) if self._lips is not None else None
 
     def _take_cues(self, length: int) -> tuple[int, int, list[SpeechCueFrame]]:
         """(where this chunk starts in the reply, its length, the cues that fall in it)."""
@@ -232,14 +227,21 @@ class MiniCPMSpeech(TTSService):
         voiced = bytearray()  # the chunk's own audio, without a pause put in before it
         later = bool(self._said.get(context_id))  # not the reply's first chunk
         paused = 0  # bytes of silence put in before it
+        lips = self._lip_sections()
         try:
             await self.start_tts_usage_metrics(text)
             async with aclosing(self._audio(text, context_id)) as audio:
                 async for pcm, total in audio:
                     if total is not None:
+                        if not voiced and lips:
+                            lips.gap = paused / 2 / minicpm.SAMPLE_RATE if later else -1.0
                         voiced += pcm
                     elif not voiced:
                         paused += len(pcm)
+                    if lips:
+                        lips.made(voiced)
+                        for message in lips.ready():
+                            yield OutputTransportMessageUrgentFrame(message=message)
                     for part in [pcm] if total is None else cues.place(pcm, total):
                         if isinstance(part, dict):
                             yield OutputTransportMessageFrame(message=part)
@@ -249,9 +251,8 @@ class MiniCPMSpeech(TTSService):
                         ):
                             await self.stop_ttfb_metrics()
                             yield frame
-            gap = paused / 2 / minicpm.SAMPLE_RATE if later else -1.0
-            if (lips := await self._mouth(bytes(voiced), gap)) is not None:
-                yield OutputTransportMessageUrgentFrame(message=lips)
+            for message in await lips.finish(voiced) if lips else []:
+                yield OutputTransportMessageUrgentFrame(message=message)
             for message in cues.rest():
                 yield OutputTransportMessageFrame(message=message)
         except Exception as e:
@@ -259,6 +260,63 @@ class MiniCPMSpeech(TTSService):
             yield ErrorFrame(error=f"speech failed: {e}")
         finally:
             await self.stop_ttfb_metrics()
+
+
+class LipSections:
+    """A chunk's lips (mouth.section), worked out off the event loop while its audio is still being made, so they
+    reach the headset before it plays that far: once FIRST_SECTION of audio is made, again each time the audio made
+    has doubled since the last section, and the rest once it's complete (5 recogniser runs for a 12 s chunk, ~1 s of
+    CPU). The first section carries the chunk's `gap`; the rest follow on with none."""
+
+    def __init__(self, recogniser: mouth.Recogniser, fps: float, lead: float):
+        self._recogniser, self._fps, self._lead = recogniser, fps, lead
+        self.gap = -1.0  # before the chunk's first section: set once the chunk's audio starts
+        self._sent = 0  # frames sent
+        self._at = 0.0  # seconds of audio the last section was worked out from
+        self._count = 0
+        self._last: np.ndarray | None = None  # the last frame sent
+        self._task: asyncio.Task | None = None
+
+    def made(self, voiced: bytearray) -> None:
+        """The chunk's audio so far: starts working out the next section if it's due and none is underway."""
+        made = len(voiced) / 2 / minicpm.SAMPLE_RATE
+        if self._task is None and made >= max(mouth.FIRST_SECTION, 2 * self._at) and \
+                made - mouth.SETTLE > self._sent / self._fps:
+            self._at = made
+            self._task = asyncio.create_task(self._section(bytes(voiced), final=False))
+
+    def ready(self) -> list[dict]:
+        """The section just worked out, if there is one."""
+        if self._task is None or not self._task.done():
+            return []
+        task, self._task = self._task, None
+        return [m] if (m := task.result()) is not None else []
+
+    async def finish(self, voiced: bytearray) -> list[dict]:
+        """The chunk's audio is complete: the section underway, then the rest."""
+        messages = []
+        if self._task is not None:
+            task, self._task = self._task, None
+            if (m := await task) is not None:
+                messages.append(m)
+        if voiced and (m := await self._section(bytes(voiced), final=True)) is not None:
+            messages.append(m)
+        return messages
+
+    async def _section(self, pcm: bytes, final: bool) -> dict | None:
+        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
+        found = await asyncio.to_thread(mouth.section, self._recogniser, audio, minicpm.SAMPLE_RATE, self._sent,
+                                        self._fps, self._lead, final)
+        if found is None:
+            return None
+        track, self._sent = found
+        weights = track.weights if self._last is None else mouth.ease_in(track.weights, self._last)
+        self._last = weights[-1]
+        message = to_wire(Mouth(fps=track.fps, onsets=track.onsets, shapes=mouth.SHAPES,
+                                frames=mouth.encode(weights), gap=round(self.gap, 4) if self._count == 0 else 0.0,
+                                section=self._count))
+        self._count += 1
+        return message
 
 
 async def _once(data: bytes) -> AsyncIterator[bytes]:

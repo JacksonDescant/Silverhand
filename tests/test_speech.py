@@ -89,31 +89,74 @@ def test_a_later_chunk_waits_until_the_sentences_have_a_pause_between_them():
     assert total is None and pause == 4800 - 240 - 240  # 0.2 s, less the silence both chunks brought
 
 
-def test_each_chunk_sends_its_mouth_track_from_its_own_audio():
+def test_a_chunk_streamed_in_windows_sends_its_lips_in_sections_as_they_settle():
     import asyncio
     import base64
 
     import numpy as np
 
-    from server.protocol.messages import parse_server
+    from pipecat.frames.frames import OutputTransportMessageUrgentFrame, TTSAudioRawFrame
     from server.voice import minicpm, mouth
     from server.voice.speech import MiniCPMSpeech
 
-    class Lips:  # every chunk: "m" then "ah"
-        def phones(self, audio, rate):
-            return [mouth.Phone("m", 0.0, 0.1), mouth.Phone("ɑ", 0.1, 0.3)]
+    second = (8000 * np.sin(np.arange(minicpm.SAMPLE_RATE) / 5)).astype(np.float32) / 32768
 
-    speech = MiniCPMSpeech(voice=None, heard=lambda: "", lips=Lips(), lips_fps=50, lips_lead=0.0)
-    audio = np.zeros(minicpm.SAMPLE_RATE // 2, np.int16)
-    audio[2400:] = 8000  # 0.1 s quiet, then sound
-    message = parse_server(asyncio.run(speech._mouth(audio.tobytes())))
-    frames = np.frombuffer(base64.b64decode(message.frames), np.uint8).reshape(-1, len(message.shapes))
-    assert message.onsets == [0.1] and len(frames) == 25  # 0.5 s at 50 fps
-    jaw = message.shapes.index("jawOpen")
-    assert frames[2, jaw] < 10 and frames[10, jaw] > 100  # closed on the m, open on the ah
-    assert message.gap == -1  # a reply's first chunk
-    assert parse_server(asyncio.run(speech._mouth(audio.tobytes(), gap=0.2))).gap == 0.2
-    assert asyncio.run(MiniCPMSpeech(voice=None, heard=lambda: "")._mouth(audio.tobytes())) is None  # no lip-sync
+    class Voice:  # four windows of a second each
+        def stream(self, text, heard, said_before, speed):
+            for _ in range(4):
+                yield minicpm.Spoken(second, 4 * minicpm.SAMPLE_RATE)
+
+    class Lips:
+        def phones(self, audio, rate):
+            return [mouth.Phone("m", 0.0, 0.1), mouth.Phone("ɑ", 0.1, len(audio) / rate)]
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    async def frames_of(iterator, **kwargs):
+        async for _ in iterator:
+            yield TTSAudioRawFrame(b"", minicpm.SAMPLE_RATE, 1)
+
+    async def go():
+        speech = MiniCPMSpeech(voice=Voice(), heard=lambda: "hi", lips=Lips(), lips_fps=50, lips_lead=0.0)
+        speech.start_tts_usage_metrics = speech.stop_ttfb_metrics = nothing
+        speech._stream_audio_frames_from_iterator = frames_of
+        out = []
+        async for frame in speech.run_tts("Hey there, how are you doing today?", "reply-1"):
+            out.append(frame.message if isinstance(frame, OutputTransportMessageUrgentFrame) else "audio")
+            await asyncio.sleep(0.01)  # the section being worked out gets its turn, as it does while audio plays
+        return out
+
+    out = asyncio.run(go())
+    sections = [m for m in out if m != "audio"]
+    assert [m["section"] for m in sections] == list(range(len(sections))) and len(sections) >= 2
+    assert sections[0]["gap"] == -1 and all(m["gap"] == 0 for m in sections[1:])
+    assert out.index(sections[0]) < len(out) - 1 - out[::-1].index("audio")  # the first before the chunk's last audio
+    frames = sum(len(base64.b64decode(m["frames"])) // len(m["shapes"]) for m in sections)
+    assert frames == 4 * 50  # the whole chunk, each frame once
+
+
+def test_a_section_is_the_whole_chunks_lips_where_they_have_settled():
+    import numpy as np
+
+    from server.voice import mouth
+
+    class Lips:  # "m" then "ah" to the end of whatever audio there is so far
+        def phones(self, audio, rate):
+            return [mouth.Phone("m", 0.0, 0.1), mouth.Phone("ɑ", 0.1, len(audio) / rate)]
+
+    rate = 16000
+    audio = (0.3 * np.sin(np.arange(3 * rate) / 3)).astype(np.float32)
+    audio[int(1.8 * rate):int(2.1 * rate)] = 0  # a pause, then a new sound at 2.1 s
+    whole = mouth.track(Lips(), (audio * 32767).astype(np.int16).tobytes(), rate, fps=50, lead=0.0)
+    first, end = mouth.section(Lips(), audio[:2 * rate], rate, 0, fps=50, lead=0.0)
+    assert end == int((2.0 - mouth.SETTLE) * 50) and first.onsets == [0.0]
+    rest, last = mouth.section(Lips(), audio, rate, end, fps=50, lead=0.0, final=True)
+    assert last == len(whole.weights) and rest.onsets == [round(2.1 - end / 50, 3)]  # counted from its own start
+    assert np.allclose(np.vstack([first.weights, rest.weights]), whole.weights, atol=0.02)
+    assert mouth.section(Lips(), audio[: int(0.3 * rate)], rate, 0) is None  # nothing settled yet
+    eased = mouth.ease_in(rest.weights, np.zeros(len(mouth.SHAPES)))
+    assert np.all(eased[0] <= rest.weights[0] * 0.26) and np.array_equal(eased[3:], rest.weights[3:])
 
 
 def test_a_later_chunks_mouth_track_carries_the_pause_put_in_before_it():
