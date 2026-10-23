@@ -29,6 +29,8 @@ the other time, the waking headset kept the microphone muted past LiveKit's star
 silence. Neither failure showed anywhere the user could see: she just stopped listening.
 *Lesson:* "always present" is a reliability requirement as much as a behaviour. Silent failures read as her
 ignoring you, so the client must detect and recover from them itself (`docs/transport-spike.md`).
+The same likely held for her face (2026-10-23): she talked with a still mouth, and the meter her mouth listens to
+is left in front of LiveKit's audio filter, hearing only silence, whenever the headset's audio restarts.
 
 ## Embodiment
 

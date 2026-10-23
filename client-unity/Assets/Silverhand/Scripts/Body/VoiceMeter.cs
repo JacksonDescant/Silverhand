@@ -6,8 +6,8 @@ namespace Silverhand.Body
     /// <summary>
     /// How loud her voice is right now (RMS, 0..1), and when each of her sounds starts after a pause (Onsets, on the
     /// audio clock, AudioSettings.dspTime), which her mouth tracks are anchored to (MouthTracks). It reads the audio
-    /// thread's buffer, so it must sit after LiveKit's AudioProbe on the voice GameObject: SilverhandConnection adds it
-    /// when her voice starts.
+    /// thread's buffer, so it must sit after LiveKit's AudioProbe on the voice GameObject: SilverhandConnection keeps
+    /// one there (Meter), re-adding it whenever LiveKit's probe is re-added behind it.
     /// </summary>
     public class VoiceMeter : MonoBehaviour
     {

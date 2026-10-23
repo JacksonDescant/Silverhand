@@ -74,7 +74,6 @@ namespace Silverhand.Body
         Animator _anim;
         NavMeshAgent _agent;
         BoneGestures _bones;
-        VoiceMeter _meter;
         int _talkingLayer = -1;
         float _talkWeight;
 
@@ -160,7 +159,6 @@ namespace Silverhand.Body
         void Start()
         {
             connection.MessageReceived += OnMessage;
-            connection.VoiceStreamStarted += voice => _meter = voice.gameObject.AddComponent<VoiceMeter>();
             connection.Connected += () => _nextState = 0f;
             navigation.OnNavMeshInitialized.AddListener(OnNavMesh);
 
@@ -572,14 +570,15 @@ namespace Silverhand.Body
             else if (_routine == null && !_busy && _posture == BodyStatePosture.Standing)
                 FaceUserWhenAround();
 
-            if (_meter != null && _meter.Level > 0.015f && Time.time > _hushUntil)
+            var meter = connection.Meter;
+            if (meter != null && meter.Level > 0.015f && Time.time > _hushUntil)
             {
                 // A phrase starts (her voice after a pause): she may gesture with it, as people do, then her hands rest.
                 if (_quietFor > PhrasePause && Time.time > _gestureUntil + 1.5f && Random.value < gestureChance)
                     _gestureUntil = Time.time + Random.Range(1.2f, 3f);
                 _voiceAt = Time.time;
             }
-            _quietFor = _meter != null && _meter.Level < 0.008f ? _quietFor + Time.deltaTime : 0f;
+            _quietFor = meter != null && meter.Level < 0.008f ? _quietFor + Time.deltaTime : 0f;
             Stance(moving);
             Talk();
             Fidget(moving);
@@ -590,7 +589,7 @@ namespace Silverhand.Body
             _aimWeight = Mathf.MoveTowards(_aimWeight, _aim != null ? _clipPhase : 0f, Time.deltaTime / 0.2f);
             _userObstacle.position = new Vector3(User.position.x, 0f, User.position.z);
 
-            var level = _meter != null ? _meter.Level : 0f;
+            var level = meter != null ? meter.Level : 0f;
             if (_speakingSince >= 0f && level > 0.02f)
             {
                 Debug.Log($"[Silverhand] transport: her voice heard {(Time.realtimeSinceStartup - _speakingSince) * 1000f:F0} ms after speaking_state started");

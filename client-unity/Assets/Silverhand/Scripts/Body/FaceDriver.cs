@@ -71,9 +71,10 @@ namespace Silverhand.Body
         float _nextBlink;
         float _blinkUntil;
         bool _secondBlink;
-        VoiceMeter _meter;
         float _jaw;
         readonly MouthTracks _mouth = new();
+        float _voicePeak, _voiceAt;  // for Report: since she started talking
+        int _trackFrames, _loudnessFrames;
 
         // The recording: per clip, frames x shapes bytes; the shapes she takes, as (column, name).
         readonly Dictionary<string, byte[]> _clips = new();
@@ -93,7 +94,6 @@ namespace Silverhand.Body
             for (var i = 0; i < mesh.blendShapeCount; i++)
                 _index[mesh.GetBlendShapeName(i)] = i;
             connection.MessageReceived += OnMessage;
-            connection.VoiceStreamStarted += voice => _meter = voice.GetComponent<VoiceMeter>() ?? voice.gameObject.AddComponent<VoiceMeter>();
             _nextBlink = Time.time + Random.Range(1.5f, 4f);
             LoadRecording();
             RememberEyes();
@@ -181,24 +181,58 @@ namespace Silverhand.Body
 
             // Voice: her mouth shapes the sounds she's making, from the Mac's track; failing that, jaw and a little lip
             // movement follow loudness, with a quick attack and a slower release.
-            if (_meter != null)
-                while (_meter.Onsets.TryDequeue(out var onset))
+            var meter = connection.Meter;
+            if (meter != null)
+                while (meter.Onsets.TryDequeue(out var onset))
                     _mouth.Onset(onset);
-            var level = _meter != null ? Mathf.Clamp01(_meter.Level * 6f) : 0f;
+            var level = meter != null ? Mathf.Clamp01(meter.Level * 6f) : 0f;
             _jaw = level > _jaw ? Mathf.Lerp(_jaw, level, Time.deltaTime * 25f) : Mathf.Lerp(_jaw, level, Time.deltaTime * 12f);
-            if (!_mouth.Sample(AudioSettings.dspTime, Add))
+            var tracked = _mouth.Sample(AudioSettings.dspTime, Add);
+            if (!tracked)
             {
                 Add("jawOpen", _jaw * jawAtFullVoice);
                 Add("mouthFunnel", _jaw * 0.15f);
                 Add("mouthLowerDownLeft", _jaw * 0.2f);
                 Add("mouthLowerDownRight", _jaw * 0.2f);
             }
+            Report(meter, tracked);
 
             Lids();
             if (!recorded)  // the recording blinks on its own
                 Blink();
             foreach (var (shape, weight) in _weights)
                 face.SetBlendShapeWeight(_index[shape], Mathf.Clamp01(weight) * 100f);
+        }
+
+        /// <summary>Once each time she stops talking, to the headset's log: how loud her voice reached her meter, and how
+        /// much of the time her lips came from the Mac's tracks rather than her loudness. Tracks that arrive while
+        /// she's never heard mean the meter isn't hearing her voice.</summary>
+        void Report(VoiceMeter meter, bool tracked)
+        {
+            var level = meter != null ? meter.Level : 0f;
+            if (level > 0.015f)
+            {
+                if (_trackFrames + _loudnessFrames == 0)
+                    _voicePeak = 0f;
+                _voiceAt = Time.time;
+                _voicePeak = Mathf.Max(_voicePeak, level);
+                if (tracked)
+                    _trackFrames++;
+                else
+                    _loudnessFrames++;
+                return;
+            }
+            var heard = _trackFrames + _loudnessFrames > 0;
+            if (heard ? Time.time - _voiceAt < 1.5f : _mouth.Received < 3)
+                return;
+            Debug.Log(heard
+                ? $"[Silverhand] mouth: her voice peaked at {_voicePeak:F3}; lips from the Mac's tracks " +
+                  $"{100f * _trackFrames / (_trackFrames + _loudnessFrames):F0}% of the time ({_mouth.Received} received, " +
+                  $"{_mouth.Played} played), from her loudness otherwise"
+                : $"[Silverhand] mouth: {_mouth.Received} tracks from the Mac but her voice never reached the meter " +
+                  $"({(meter != null ? "silent" : "missing")})");
+            _trackFrames = _loudnessFrames = 0;
+            _mouth.ResetCounts();
         }
 
         /// <summary>Adds the recorded face of the clip her body is playing (crossfading as it does), or keeps playing

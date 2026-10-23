@@ -119,6 +119,14 @@ Her lips follow the phonemes in her own voice, worked out on the Mac and played 
 (protocol/README.md "Mouth"). The viseme targets in `server/voice/mouth.py` (`TARGETS`) are tuned by eye with
 `make quest-mouth`, which renders her face on her recorded replies next to the old loudness-only jaw.
 
+On the headset, a track starts with the first sound of its chunk as her voice meter hears it (`VoiceMeter` onsets),
+and without one her jaw follows the meter's loudness: no meter, no mouth. The meter has to sit after LiveKit's audio
+probe on her voice, and LiveKit re-adds that probe, at the end, whenever Unity's audio configuration changes. Her
+face reused the first meter on her voice, which such a restart leaves in front of the probe, hearing silence; her
+mouth didn't move at all on 2026-10-23 (the likely cause, found in the code: the headset log of that session had
+rolled over). `SilverhandConnection` now keeps the one meter behind the probe, re-adding it when needed ("her voice meter re-added" in the headset log). Each time she stops talking the headset logs her voice's
+peak and how much of the time her lips came from the Mac's tracks ("[Silverhand] mouth:", `make quest-logs`).
+
 ## Her face: recorded with her body (BEAT)
 
 BEAT captured the speaker's face too: ARKit blendshape weights at 60 fps, in each recording's `.json` (34 MB

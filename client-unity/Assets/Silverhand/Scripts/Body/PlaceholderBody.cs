@@ -26,7 +26,6 @@ namespace Silverhand.Body
 
         static readonly Dictionary<string, float> Speeds = new() { ["slow"] = 0.5f, ["normal"] = 0.8f, ["brisk"] = 1.2f };
 
-        VoiceMeter _meter;
         Intent _locomotion;
         Vector3 _target;
         string _posture = BodyStatePosture.Standing;
@@ -43,7 +42,6 @@ namespace Silverhand.Body
         {
             _baseScale = transform.localScale;
             connection.MessageReceived += OnMessage;
-            connection.VoiceStreamStarted += voice => _meter = voice.gameObject.AddComponent<VoiceMeter>();
             connection.Connected += () => _nextState = 0f;
             var h = head != null ? head : Camera.main.transform;
             var ahead = Vector3.ProjectOnPlane(h.forward, Vector3.up).normalized;
@@ -157,7 +155,7 @@ namespace Silverhand.Body
             var height = _posture == BodyStatePosture.Sitting ? sittingHeight : standingHeight;
             var bob = Time.time < _nodUntil ? Mathf.Sin((_nodUntil - Time.time) * Mathf.PI * 3.3f) * 0.04f : 0f;
             transform.position = Vector3.Lerp(transform.position, Floor + Vector3.up * (height + bob), Time.deltaTime * 6f);
-            var level = _meter != null ? _meter.Level : 0f;
+            var level = connection.Meter != null ? connection.Meter.Level : 0f;
             _peakLevel = Mathf.Max(_peakLevel, level);
             transform.localScale = _baseScale * (1f + Mathf.Clamp01(level * 4f) * 0.35f);
 
@@ -183,7 +181,7 @@ namespace Silverhand.Body
                 _nextReport = Time.time + 10f;
                 if (_received.Count > 0)
                     Debug.Log($"[Silverhand] received in the last 10 s: {string.Join(", ", _received)}; " +
-                              $"her voice peak level {_peakLevel:F3} (meter {(_meter != null ? "on" : "missing")})");
+                              $"her voice peak level {_peakLevel:F3} (meter {(connection.Meter != null ? "on" : "missing")})");
                 _received.Clear();
                 _peakLevel = 0f;
             }

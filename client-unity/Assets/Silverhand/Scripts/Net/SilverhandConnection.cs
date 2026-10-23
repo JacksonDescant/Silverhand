@@ -1,10 +1,12 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using LiveKit;
 using LiveKit.Proto;
 using Newtonsoft.Json.Linq;
+using Silverhand.Body;
 using Silverhand.Protocol;
 using Room = LiveKit.Room;
 using RoomOptions = LiveKit.RoomOptions;
@@ -47,12 +49,15 @@ namespace Silverhand.Net
         public event Action Connected;
         public event Action Disconnected;
         public event Action<object> MessageReceived;
-        /// <summary>Her voice started streaming into <see cref="Voice"/>. Anything that reads her audio (lip-sync,
-        /// meters) must be added to that GameObject after this, so it runs after LiveKit's filter.</summary>
+        /// <summary>Her voice started streaming into <see cref="Voice"/>.</summary>
         public event Action<AudioSource> VoiceStreamStarted;
 
         public bool IsConnected => _room != null && _connected;
         public AudioSource Voice => voice;
+        /// <summary>How loud her voice is and where its sounds start (<see cref="VoiceMeter"/>), for her mouth, body and
+        /// the perf log. Null until her voice streams. It can be replaced (KeepMeterAfterProbe), so read it each time.
+        /// </summary>
+        public VoiceMeter Meter { get; private set; }
 
         Room _room;
         bool _connected;
@@ -62,6 +67,7 @@ namespace Silverhand.Net
         float _focusedSince;
         bool _restarting;
         string _micDevice;
+        readonly List<MonoBehaviour> _voiceParts = new();
         int _micPosition;
         float _micMovedAt;
 
@@ -212,7 +218,43 @@ namespace Silverhand.Net
             Debug.Log($"[Silverhand] microphone on ({Microphone.devices[0]}; audio processing {(_mic.AudioProcessingEnabled ? "on" : "off")})");
         }
 
-        void Update() => WatchMicrophone();
+        void Update()
+        {
+            WatchMicrophone();
+            KeepMeterAfterProbe();
+        }
+
+        /// <summary>
+        /// Her voice's meter has to sit after LiveKit's AudioProbe, which writes her audio into the buffer: audio
+        /// filters run in the order of the GameObject's components, so one before it reads silence. LiveKit destroys and
+        /// re-adds its probe whenever Unity's audio configuration changes (an output device change or an audio reset),
+        /// at the end, behind any meter already there. Each part used to add its own meter once, when her voice started,
+        /// and the face reused the first: after such a restart it would hear nothing, so no loudness and no onsets to
+        /// start her mouth's tracks. Her mouth didn't move at all on 2026-10-23. So there is one meter, here, and every
+        /// frame it's re-added if a probe is behind it.
+        /// </summary>
+        void KeepMeterAfterProbe()
+        {
+            if (_herVoice == null)
+                return;
+            voice.GetComponents(_voiceParts);
+            int probe = -1, meter = -1;
+            for (var i = 0; i < _voiceParts.Count; i++)
+            {
+                if (_voiceParts[i] == null)
+                    continue;
+                if (_voiceParts[i] == Meter)
+                    meter = i;
+                else if (_voiceParts[i].GetType().Name == "AudioProbe")  // LiveKit's class is internal
+                    probe = i;
+            }
+            if (Meter != null && meter > probe)
+                return;
+            if (Meter != null)
+                Destroy(Meter);
+            Meter = voice.gameObject.AddComponent<VoiceMeter>();
+            Debug.Log($"[Silverhand] her voice meter {(meter < 0 ? "added" : "re-added after LiveKit's new audio probe (audio restarted)")}");
+        }
 
         /// <summary>
         /// The microphone can stop for good without anything noticing: when the app resumes, LiveKit gives it 2 s to
@@ -292,6 +334,7 @@ namespace Silverhand.Net
             _herVoice?.Dispose();
             _herVoice = new AudioStream(audio, voice);
             Debug.Log($"[Silverhand] her voice is playing from {voice.name}");
+            KeepMeterAfterProbe();
             VoiceStreamStarted?.Invoke(voice);
         }
 

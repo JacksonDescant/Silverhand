@@ -29,6 +29,8 @@ namespace Silverhand.Body
 
         readonly Queue<Track> _pending = new();
         Track _active;
+        public int Received { get; private set; }  // tracks, since Clear or ResetCounts
+        public int Played { get; private set; }
         double _anchor;  // audio-clock time of the active track's t = 0
         double _lastOnset = -1;
 
@@ -38,6 +40,7 @@ namespace Silverhand.Body
             var shapes = message.Shapes.ToArray();
             if (shapes.Length == 0 || frames.Length < shapes.Length || message.Fps <= 0f)
                 return;
+            Received++;
             _pending.Enqueue(new Track
             {
                 Fps = message.Fps, Onsets = message.Onsets.Count > 0 ? message.Onsets.ToArray() : new[] { 0f },
@@ -74,7 +77,10 @@ namespace Silverhand.Body
                 return;
             _active = _pending.Dequeue();
             _anchor = onset - _active.Onsets[0];
+            Played++;
         }
+
+        public void ResetCounts() => Received = Played = 0;
 
         public void Clear()
         {

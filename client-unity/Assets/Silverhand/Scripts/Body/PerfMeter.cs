@@ -20,7 +20,6 @@ namespace Silverhand.Body
         [SerializeField] float every = 2f;
 
         Renderer[] _her;
-        VoiceMeter _meter;
         readonly List<float> _frames = new();
         float _gpu, _cpu;
         int _gpuSamples, _cpuSamples, _visible, _speaking, _windows;
@@ -30,7 +29,6 @@ namespace Silverhand.Body
         void Start()
         {
             _her = GetComponentsInChildren<Renderer>();
-            connection.VoiceStreamStarted += voice => _meter = voice.GetComponent<VoiceMeter>() ?? voice.gameObject.AddComponent<VoiceMeter>();
             _next = Time.unscaledTime + every;
         }
 
@@ -68,7 +66,7 @@ namespace Silverhand.Body
                 if (chest.z > 0f && chest.x is > 0f and < 1f && chest.y is > 0f and < 1f)
                     _visible++;
             }
-            if (_meter != null && _meter.Level > 0.015f)
+            if (connection.Meter != null && connection.Meter.Level > 0.015f)
                 _speaking++;
             _distance += head != null ? Vector3.Distance(head.position, transform.position + Vector3.up * 1.5f) : 0f;
 
