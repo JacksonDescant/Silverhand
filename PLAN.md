@@ -7,6 +7,11 @@ Latency targets (voice-to-voice, measured from end of user speech to first audio
 - M3 onward: p50 < 1.2 s, p90 < 1.8 s
 - With filler/backchannel audio: perceived response < 500 ms
 
+> **2026-10-23: one model.** Gemma writing her words and MiniCPM-o reading them aloud was replaced by one omni model
+> that hears their audio, writes and speaks: Qwen3-Omni 30B-A3B by default, MiniCPM-o 4.5 as the toggle
+> (`omni.model`, `make up MODEL=…`; decisions rows 32-33). Gemma, its server and the tone-of-voice add-on are gone.
+> Earlier milestones below record how they were built at the time.
+
 ---
 
 ## Course alignment (HCI project proposal, October 2026)
@@ -125,9 +130,11 @@ carry one participant's conversation into another's.
 
 ## M3 — Expressiveness and perceived speed
 
-Her voice is MiniCPM-o 4.5 speaking Gemma's words by teacher forcing (`server/voice/minicpm.py`). It sounds like
-speech, holds the words exactly, and runs at ~0.15× real time. But it takes no direct emotion control. In the
-2026-10-16 spike, instructions like "say this amused" changed delivery at random, not in the asked direction.
+Until 2026-10-23 her voice was MiniCPM-o 4.5 speaking Gemma's words by teacher forcing (`server/voice/minicpm.py`),
+with no direct emotion control: in the 2026-10-16 spike, instructions like "say this amused" changed delivery at
+random. Since then one omni model writes and speaks her words itself (Qwen3-Omni by default), so its delivery follows
+what it means and how they sounded. Tasks 1, 2 and 7 below were written for the old split; re-check each against
+the omni model before doing it.
 
 **Tasks**
 0. **Her real voice.** Done for now on 2026-10-16: EARS speaker p056 (`persona/voice/README.md`). Her pace is
@@ -146,10 +153,8 @@ speech, holds the words exactly, and runs at ~0.15× real time. But it takes no 
    `maisterr/pipecat-backchannel`. This replaces most of what full duplex (M8) would have added.
 5. **Speculative generation:** when Smart Turn confidence rises above a threshold, transcribe the audio so far and
    start the brain's prefill. Discard the result if the user keeps talking.
-6. **How they sound.** Built on 2026-10-16 (`server/voice/tone.py`, decisions row 21). It sends sound cues from
-   MiniCPM, plus a `their voice` note from prosody and arousal/valence against the user's own baseline. Still to
-   do: tune the thresholds on the user's real sessions (each turn's values are in `data/sessions/`), and keep
-   their baseline across sessions with memory (M4).
+6. **How they sound.** Built on 2026-10-16 as a `their voice` note from prosody and arousal/valence; removed on
+   2026-10-23, since the omni model hears their audio itself (decisions row 33).
 7. **8-bit vs 4-bit by ear.** 4-bit hears ~160 ms faster (0.32 s vs 0.48 s) and saves ~4 GB. Keep it only if the
    voice is indistinguishable.
 8. Emit body tags as intent events on an internal bus. There is no client yet, so log them. Include `nod` as a
@@ -270,11 +275,11 @@ This is the riskiest integration in the project, and the user is new to Unity, s
 
 **Tasks**
 1. The client streams passthrough camera frames (Passthrough Camera API; see QuestCameraKit / Unity-QuestVisionStream for reference) at 1–5 fps, plus on-demand keyframes.
-2. Server: run YOLOE (CoreML, with compute units set to allow the Neural Engine so detection stays off the GPU that Gemma and MiniCPM-o share) with ByteTrack on the frames. Diff tracked objects over time and raise `new_object` events. Project detections into room coordinates using pose and depth from the client, and add them to `WorldState`.
-3. **Ambient sight:** MiniCPM-o is already loaded for hearing and voice, and it understands images. Have it
+2. Server: run YOLOE (CoreML, with compute units set to allow the Neural Engine so detection stays off the GPU her model owns) with ByteTrack on the frames. Diff tracked objects over time and raise `new_object` events. Project detections into room coordinates using pose and depth from the client, and add them to `WorldState`.
+3. **Ambient sight:** her model (Qwen3-Omni or MiniCPM-o) already understands images (checked 2026-10-23). Have it
    describe the latest frame every few seconds into a `seeing` field of the context block (only when it changes),
-   so Gemma knows what's around without being asked.
-4. **On-demand vision:** when the user asks about what they're looking at ("what is this", "read that"), send the latest frame (downscaled to ~768 px) to the brain's vision input. While it processes, play an in-character "let me look" line and turn the avatar's head toward the target.
+   so she knows what's around without being asked.
+4. **On-demand vision:** when the user asks about what they're looking at ("what is this", "read that"), send the latest frame (downscaled to ~768 px) to her model's vision input. While it processes, play an in-character "let me look" line and turn the avatar's head toward the target.
 5. **Screen agent:** a small macOS service using ScreenCaptureKit that captures the active window when asked (or when gaze indicates the user is looking at the monitor) and feeds it to the vision path. Do not read the screen through the headset camera.
 6. Enforce privacy: never store raw frames or screenshots, only derived text.
 
@@ -302,14 +307,14 @@ As of 2026-09-24 this isn't viable on the target machine:
 
 **2026-10-16:** MiniCPM-o 4.5 does full duplex with a cloned voice on Apple Silicon through llama.cpp-omni.
 The vendor reports RTF < 1 on an M4 Max; this machine is unverified. But only MiniCPM's own Qwen3-8B can choose
-the words there (no teacher forcing), so it would replace Gemma's voice rather than serve it. It is the most
-likely candidate for the hybrid below: the social-timing layer, with Gemma injecting substance.
+the words there. **2026-10-23:** that is now an option, since MiniCPM-o can be her whole model (`omni.model: minicpm`),
+so its duplex mode no longer has to serve another brain.
 
 Most of the human-likeness value comes from "duplex-lite" in M3: listening backchannels, fillers, speculative prefill and barge-in.
 
 **Re-evaluate when** a full-duplex model runs on MLX below 0.7× real time on this machine *and* supports a custom or cloned voice. At that point the original plan still applies:
 1. Benchmark it standalone.
-2. Prototype a MoshiRAG-style hybrid, where the duplex model handles social timing and the Gemma brain injects substance.
+2. If its brain is too weak alone, prototype a MoshiRAG-style hybrid, where the duplex model handles social timing and a stronger model injects substance.
 3. Match voices.
 4. Keep it behind a config flag, with the cascaded path always working.
 5. Let an A/B comparison and the feel-log decide.

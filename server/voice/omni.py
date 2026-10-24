@@ -1,16 +1,13 @@
-"""One model hears them, decides what to say, and says it: the A/B of 2026-10-23 (`make omni MODEL=…`,
-`make omni-ab`).
+"""The model that hears them, decides what to say, and says it (`omni.model`; server/voice/brain.py drives it).
 
-Gemma writing her words and MiniCPM-o reading them out "is not working". Two candidates each run alone, behind
-the same turn-taking (Silero VAD + Smart Turn), the same persona and the same logging:
-- minicpm: MiniCPM-o 4.5 (Qwen3-8B inside) hears their audio, writes its own reply, and voices it with its own
-  speech decoder in the cloned reference voice. The voicing is the existing MiniCPMSpeech stage
-  (server/voice/speech.py), now on the same model's own words.
-- qwen: Qwen3-Omni 30B-A3B. Its thinker hears and writes; its talker speaks while the thinker is still writing,
-  one text token per audio frame (80 ms). Preset voices only (omni.qwen.speaker).
+Gemma writing her words and MiniCPM-o reading them out "is not working" (2026-10-23). An A/B (`make omni-ab`,
+decisions row 32) compared two that do all of it, behind the same turn-taking, persona and logging:
+- qwen (default): Qwen3-Omni 30B-A3B. Its thinker hears and writes; its talker speaks while the thinker is still
+  writing, one text token per audio frame (80 ms). Preset voices only (omni.qwen.speaker).
+- minicpm: MiniCPM-o 4.5 (Qwen3-8B inside) hears their audio and writes its own reply; its own speech decoder voices
+  it in the cloned reference voice, in the MiniCPMSpeech stage (server/voice/speech.py).
 
-Each turn the model gets the persona, the conversation so far as text, and their latest turn as audio: it hears
-how they said it, not a transcript. Parakeet still transcribes each turn, only for history and the session log.
+Each turn the model gets the persona, the conversation so far as text, and their latest turn as audio.
 
 Model calls run on the MLX thread (mlx_thread.py), a step at a time, so an interruption stops them within a step.
 Pinned to mlx-vlm 0.7.2 internals; re-check after upgrading:
@@ -23,31 +20,15 @@ Pinned to mlx-vlm 0.7.2 internals; re-check after upgrading:
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime
 from functools import lru_cache
-from pathlib import Path
 
 import mlx.core as mx
 import numpy as np
-from pipecat.frames.frames import (
-    LLMFullResponseEndFrame,
-    LLMFullResponseStartFrame,
-    LLMTextFrame,
-    TTSAudioRawFrame,
-    TTSStartedFrame,
-    TTSStoppedFrame,
-    TTSTextFrame,
-)
-from pipecat.utils.text.base_text_aggregator import AggregationType
 
-from server.brain.prompt import NO_MEMORIES, describe_time, part_of_day
 from server.config import load_config, local_model_path
 from server.voice import minicpm, mlx_thread
-from server.voice.brain import BrainProcessor, split_unclear
-from server.voice.hearing import Hearing
-from server.voice.session_log import Turn
 
-RULES_PATH = Path(__file__).with_name("omni_rules.md")
+MODELS = ("qwen", "minicpm")
 QWEN_RATE = 24000  # code2wav output
 # Qwen's talker reads her text well ahead of saying it (one token per 80 ms frame, ~4 frames a word), so the
 # words in a stretch of audio are estimated from its length: her replies came out at ~1 character per frame.
@@ -67,14 +48,6 @@ class Voiced:
 
     audio: np.ndarray
     text: str
-
-
-def load_omni_prefix(persona_path: Path, rules_path: Path = RULES_PATH) -> str:
-    """The persona, then rules for a model that speaks its own words: no tags, no markup."""
-    from server.brain.prompt import _HTML_COMMENT
-
-    persona = _HTML_COMMENT.sub("", persona_path.read_text()).strip()
-    return f"{persona}\n\n{rules_path.read_text().strip()}\n"
 
 
 class PrefixKV:
@@ -167,6 +140,26 @@ class MiniCPMThinker:
                       "prefill_ms": round(((first or start) - start) * 1000),
                       "tokens_per_s": round(n / max(time.perf_counter() - (first or start), 1e-6), 1)}
 
+    def write(self, messages: list[dict]) -> str:
+        """Her reply as text only (scripts/persona_check.py)."""
+        return "".join(said.text for said in self.reply(messages, None)).strip()
+
+
+@dataclass
+class Thinking:
+    """Qwen's thinker partway through a reply: what it has written, and how to write more."""
+
+    ids: mx.array
+    cut: int  # tokens of the prompt read from the persona's cache
+    out: object  # the prefill's output: logits, and the talker's layer of hidden states over the rest
+    written: list[int]
+    write: object  # () -> None: one more token
+    done: object  # () -> bool
+    prefill_ms: int
+
+
+QWEN_EOS = 151645  # <|im_end|>, the thinker's end of turn
+
 
 class QwenOmni:
     """Qwen3-Omni's thinker writes; its talker speaks the words as they come, reading one text token per 80 ms
@@ -201,18 +194,17 @@ class QwenOmni:
         inputs, _ = prepare_omni_inputs(self._processor, [*conversation, {"role": "user", "content": parts}])
         return inputs
 
-    def reply(self, messages: list[dict], audio: np.ndarray | None) -> Iterator[Voiced]:
-        from mlx_vlm.models import cache as kv_cache
+    def _think(self, messages: list[dict], audio: np.ndarray | None) -> Thinking:
+        """The thinker reads the prompt (their audio included), keeping the talker's layer of hidden states, and
+        writes its first token."""
         from mlx_vlm.sample_utils import make_sampler
 
         model, cfg = self._model, self._model.config
-        talker, thinker_lm = model.talker, model.thinker.language_model
+        thinker_lm = model.thinker.language_model
         inputs = self._inputs(messages, audio)
         ids = inputs["input_ids"]
         accept = cfg.talker_config.accept_hidden_layer + 1
         start = time.perf_counter()
-
-        # The thinker reads the prompt (their audio included), keeping the talker's layer of hidden states.
         media = {k: v for k, v in inputs.items() if k in ("input_features", "feature_attention_mask",
                                                           "audio_feature_lengths")}
         embedded = model.thinker.get_input_embeddings(ids, **media)
@@ -226,8 +218,6 @@ class QwenOmni:
                          **lm_kwargs)  # the full prompt's position ids are sliced at the cache's offset
         sample = make_sampler(temp=self._temperature, top_p=self._top_p)
         written: list[int] = [int(sample(out.logits[:, -1, :]).item())]
-        eos = 151645  # <|im_end|>, the thinker's end of turn
-        prefill_ms = round((time.perf_counter() - start) * 1000)
 
         def write() -> None:
             """The thinker's next token (written[-1] went in last)."""
@@ -235,7 +225,27 @@ class QwenOmni:
             written.append(int(sample(step.logits[:, -1, :]).item()))
 
         def done() -> bool:
-            return written[-1] == eos or len(written) >= self._max_tokens
+            return written[-1] == QWEN_EOS or len(written) >= self._max_tokens
+
+        return Thinking(ids, cut, out, written, write, done, round((time.perf_counter() - start) * 1000))
+
+    def write(self, messages: list[dict]) -> str:
+        """Her reply as text only, without the talker (scripts/persona_check.py)."""
+        thinking = self._think(messages, None)
+        while not thinking.done():
+            thinking.write()
+        return self._text(thinking.written, QWEN_EOS)
+
+    def reply(self, messages: list[dict], audio: np.ndarray | None) -> Iterator[Voiced]:
+        from mlx_vlm.models import cache as kv_cache
+
+        model, cfg = self._model, self._model.config
+        talker, thinker_lm = model.talker, model.thinker.language_model
+        start = time.perf_counter()
+        thinking = self._think(messages, audio)
+        ids, cut, out, written, write, done = (thinking.ids, thinking.cut, thinking.out, thinking.written,
+                                               thinking.write, thinking.done)
+        eos, prefill_ms = QWEN_EOS, thinking.prefill_ms
 
         # The talker's prompt: their last turn (audio as the thinker heard it, text as embeddings), then her
         # turn's opening tokens with the speaker and codec start, as Model._get_talker_assistant_parts.
@@ -324,9 +334,20 @@ class QwenOmni:
         return " ".join(text.split())
 
 
-@lru_cache(maxsize=1)
-def load(which: str):
-    """(adapter) for `which`, loaded once per process on the MLX thread."""
+def configured() -> str:
+    """The model to run: SILVERHAND_MODEL (`make … MODEL=`), else omni.model."""
+    import os
+
+    which = os.environ.get("SILVERHAND_MODEL") or load_config()["omni"]["model"]
+    if which not in MODELS:
+        raise SystemExit(f"unknown model {which!r}: {' or '.join(MODELS)}")
+    return which
+
+
+@lru_cache(maxsize=2)
+def load(which: str | None = None):
+    """The adapter for `which` (default: configured()), loaded once per process on the MLX thread."""
+    which = which or configured()
     cfg = load_config()["omni"]
     common = {"max_tokens": cfg["max_reply_tokens"], "temperature": cfg["temperature"], "top_p": cfg["top_p"]}
     if which == "minicpm":
@@ -351,97 +372,3 @@ def load(which: str):
         return QwenOmni(model, processor, speaker=q["speaker"], code_first=q["code_first"], code_chunk=q["code_chunk"],
                         code_context=q["code_context"], **common)
     raise ValueError(f"unknown omni model {which!r}: minicpm or qwen")
-
-
-class OmniEars(Hearing):
-    """Hearing that also keeps each utterance's audio, for the model to hear directly. The transcript only goes to
-    history and the session log, so it's never marked unclear: the model judges what it heard."""
-
-    def __init__(self, *, ears, engine: str, **kwargs):
-        kwargs.pop("unclear_below", None)
-        super().__init__(ears=ears, engine=engine, unclear_below=0.0, tone=None, **kwargs)
-        self._audio: list[np.ndarray] = []
-
-    def take_audio(self) -> np.ndarray | None:
-        """Their audio since the model last answered (a turn can span several utterances)."""
-        audio, self._audio = self._audio, []
-        return np.concatenate(audio) if audio else None
-
-    async def run_stt(self, audio: bytes):
-        self._audio.append(np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768.0)
-        heard = False
-        async for frame in super().run_stt(audio):
-            heard = True
-            yield frame
-        if not heard:  # no words in it (a cough, noise): no turn either, so it mustn't ride along with the next one
-            self._audio.pop()
-
-
-class OmniProcessor(BrainProcessor):
-    """The brain stage, with one model in place of Gemma (and, for qwen, of MiniCPMSpeech too). History, barge-in
-    and the session log work as in BrainProcessor."""
-
-    def __init__(self, *, omni, ears: OmniEars, stable_prefix: str, **kwargs):
-        super().__init__(client=None, stable_prefix=stable_prefix, keep_gpu_warm=False, **kwargs)
-        self._omni, self._ears = omni, ears
-        self._turn_audio: np.ndarray | None = None  # what the open turn sounded like
-
-    async def warm_up(self, wait_s: float = 0) -> bool:
-        await mlx_thread.run(warm, self._omni, self._convo.stable_prefix)
-        return True
-
-    async def _respond(self, text: str, extra_fields: dict[str, str] | None = None) -> None:
-        text, _ = split_unclear(text)
-        audio = self._ears.take_audio() if text else None
-        if not text and not extra_fields:
-            return
-        self._commit_pending()
-        if self._carry and self._turn_audio is not None:  # a turn she never answered: she hears both halves
-            audio = self._turn_audio if audio is None else np.concatenate([self._turn_audio, audio])
-        self._turn_audio = audio
-
-        now = datetime.now()
-        fields = self._context({"time": describe_time(now), "memories": NO_MEMORIES}, keys={"time": part_of_day(now)})
-        fields.update(extra_fields or {})
-        if self._carry:
-            carried_text, carried_fields = self._carry
-            text, fields, self._carry = f"{carried_text} {text}".strip(), {**carried_fields, **fields}, None
-        self._pending_user = (text, fields)
-        messages = self._convo.prepare(text, fields)
-        if audio is not None:  # the model hears them; the transcript is only kept for history
-            messages[-1] = {**messages[-1], "content": messages[-1]["content"].removesuffix(text).rstrip()}
-        self._pending, self._reply = True, []
-        turn, self._turn = self._turn, Turn()
-        turn.heard, turn.llm_start = text or f"({fields.get('event', '')})", time.time()
-        self.replying_to = turn.heard
-        self._replying = turn
-
-        replies = self._omni.reply(messages, audio)
-        voiced = isinstance(self._omni, QwenOmni)
-        await self.push_frame(LLMFullResponseStartFrame())
-        if voiced:
-            await self.push_frame(TTSStartedFrame())
-        try:
-            while (event := await mlx_thread.run(next, replies, None)) is not None:
-                if not self._reply:
-                    turn.llm_first_token = time.time()
-                if isinstance(event, Said):
-                    self._reply.append(event.text)
-                    await self.push_frame(LLMTextFrame(event.text))
-                    continue
-                self._reply.append(event.text)
-                pcm = (np.clip(event.audio, -1, 1) * 32767).astype(np.int16).tobytes()
-                await self.push_frame(TTSAudioRawFrame(audio=pcm, sample_rate=QWEN_RATE, num_channels=1))
-                if event.text.strip():  # joined with spaces by the assistant aggregator
-                    await self.push_frame(TTSTextFrame(event.text.strip(), aggregated_by=AggregationType.WORD))
-            turn.brain = {"brain": self._omni.name, **self._omni.stats}
-            self.stats_log.append({"llm_ttft_ms": self._omni.stats.get("prefill_ms", 0), **turn.brain})
-        except BaseException:
-            self._interrupted = True
-            mlx_thread.executor().submit(replies.close)
-            raise
-        finally:
-            if voiced:
-                await self.push_frame(TTSStoppedFrame())
-            await self.push_frame(LLMFullResponseEndFrame())
-

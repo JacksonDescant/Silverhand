@@ -4,7 +4,7 @@ The approved plan for M5 (2026-10-16). It replaces PLAN.md's M4.5 and M5 task li
 
 ## Context
 
-The voice loop works on the Mac (Gemma 4 Heretic brain + MiniCPM-o hearing/voice, browser client). The next step is
+The voice loop works on the Mac (at the time: Gemma 4 Heretic brain + MiniCPM-o hearing/voice, browser client; one omni model since 2026-10-23). The next step is
 giving her a body: a MetaHuman rendered on a standalone Quest 3S in passthrough, standing in the real room, speaking
 with synced lips, and moving on her own — walking, sitting, leaning, looking, gesturing. This merges PLAN.md's M4.5
 (transport spike, never run) and M5 (body client), swaps the avatar order (MetaHuman becomes primary; it was the

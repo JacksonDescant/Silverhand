@@ -1,7 +1,7 @@
-"""Scripted A/B of the omni models (`make omni-ab`): MiniCPM-o 4.5 against Qwen3-Omni, each hearing, writing and
+"""Scripted A/B of the two models (`make omni-ab`): Qwen3-Omni against MiniCPM-o 4.5, each hearing, writing and
 speaking on its own (server/voice/omni.py).
 
-Each model runs in its own process (they never share memory) through the same pipeline as `make omni`, with the
+Each model runs in its own process (they never share memory) through the same pipeline as `make voice`, with the
 voice smoke test's recorded lines (a real man's voice, data/voice-smoke/) played at real-time pace. Her reply to
 the cat line is cut into by the next line, "what would you name it", 1.5 s after she starts: barge-in. "Why did you
 say you hate cats earlier" checks whether she remembers what she said, and whether she pushes back.
@@ -22,6 +22,7 @@ and data/omni-ab/blind.html: each turn's two replies in random order, to rate by
 
 import asyncio
 import json
+import os
 import random
 import re
 import statistics
@@ -40,8 +41,8 @@ from scripts.voice_smoke import IN_RATE, USER_LINES, ReplyCapture, ScriptedUser,
 from server.config import repo_path
 from server.metrics.recorder import record
 from server.voice import minicpm, mlx_thread
+from server.voice.omni import MODELS
 
-MODELS = ("minicpm", "qwen")
 OUT_DIR = repo_path("data/omni-ab")
 CUT_IN = {1: 1.5}  # her reply to the cat line is cut into by "what would you name it" after 1.5 s
 IMAGE = repo_path("docs/images/fidelity-clothes.jpg")  # any picture will do: can it see at all?
@@ -53,9 +54,10 @@ def sentences(text: str) -> int:
 
 
 async def converse(which: str) -> tuple[list[dict], list[dict]]:
-    from server.voice.bot import build_omni_stages
+    from server.voice.bot import build_stages
 
-    stages = build_omni_stages(which)
+    os.environ["SILVERHAND_MODEL"] = which  # omni.configured()
+    stages = build_stages()
     capture, results = ReplyCapture(), []
     user = ScriptedUser(user_audio(), capture, results, lines=USER_LINES, cut_in=CUT_IN)
     await stages.brain.warm_up()

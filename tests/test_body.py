@@ -229,28 +229,6 @@ def test_cues_split_audio_at_their_place_in_the_text():
     assert late[0]["name"] == "late" and late[1] == pcm  # a cue that arrived after its chunk goes first
 
 
-def test_brain_marks_where_tags_fall_in_her_speech():
-    import asyncio
-
-    from server.brain.client import BrainClient
-    from server.brain.tags import TagParser
-    from server.voice.body import TagCueFrame
-    from server.voice.brain import BrainProcessor
-
-    brain = BrainProcessor(client=BrainClient(), stable_prefix="p", keep_gpu_warm=False)
-    pushed = []
-
-    async def push(frame, direction=None):
-        pushed.append(frame)
-
-    brain.push_frame = push
-    parser = TagParser()
-    events = parser.feed("<emotion=wry> Fine. <gesture=shrug> Whatever [smirks] you say.") + parser.flush()
-    asyncio.run(brain._push_events(events))
-    cues = [(type(f.event).__name__, f.offset) for f in pushed if isinstance(f, TagCueFrame)]
-    assert cues == [("Emotion", 0), ("Body", len("Fine. "))]  # the unknown [smirks] is dropped, not cued
-
-
 def with_window(world: WorldState) -> WorldState:
     """The test room plus a window ahead of them and a second table behind, as Space Setup labels them."""
     world.apply(Room(anchors=[*world.anchors.values(),

@@ -8,10 +8,10 @@ For each reply it measures:
 - voice-to-voice: from the end of the user's audio to her first audio chunk. That's the real figure minus the
   browser's playout buffer (a few tens of ms).
 - stalls: silences opened mid-reply because the next chunk wasn't ready when the previous one finished playing.
-- word error: her audio is transcribed back with MiniCPM and compared with what Gemma wrote.
+- word error: her audio is transcribed back by Parakeet and compared with what she wrote.
 
-Results are printed, her replies are saved as WAVs in data/voice-smoke/, and timings are logged to
-data/metrics/voice-smoke-<brain profile>.jsonl. Needs `make server` running.
+The model is omni.model (qwen) unless MODEL=minicpm. Results are printed, her replies are saved as WAVs in
+data/voice-smoke/, and timings are logged to data/metrics/voice-smoke-<model>.jsonl.
 """
 
 import asyncio
@@ -37,10 +37,11 @@ from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.workers.runner import WorkerRunner
 
-from server.config import profile_name_for, repo_path
+from server.config import repo_path
 from server.metrics.recorder import record
-from server.voice import minicpm, mlx_thread
-from server.voice.bot import build_stages, load_senses, load_voice
+from server.voice import minicpm, mlx_thread, omni
+from server.voice.session_log import metrics_name
+from server.voice.bot import build_stages, ears, load_voice
 
 OUT_DIR = repo_path("data/voice-smoke")
 USER_LINES = [
@@ -202,10 +203,9 @@ async def run() -> tuple[list[dict], Path]:
 
 
 def main() -> None:
-    load_voice()
     results, session_path = asyncio.run(run())
 
-    model, processor = load_senses()
+    hear = ears()["ears"]
     latencies, stalls, errors = [], [], []
     print()
     for i, r in enumerate(results):
@@ -217,31 +217,24 @@ def main() -> None:
         latencies.append(latency_ms)
         sf.write(OUT_DIR / f"reply-{i}.wav", pcm, r["rate"], subtype="PCM_16")
         pcm16k = soxr.resample(pcm.astype(np.float32) / 32768, r["rate"], IN_RATE)
-        heard = mlx_thread.run_sync(minicpm.hear, model, processor, pcm16k.astype(np.float32)).text
+        heard = mlx_thread.run_sync(hear, pcm16k.astype(np.float32)).text
         errors.append(wer(r["said"], heard))
         stalls += r["stalls"]
         stats = r.get("stats", {})
         stalled = f"{len(r['stalls'])} stalls, longest {max(r['stalls']) * 1000:.0f} ms" if r["stalls"] else "no stalls"
         print(f"you › {r['user']}\nher › {heard}\n  voice-to-voice {latency_ms:.0f} ms · {stalled} · word error {errors[-1]:.0%} · "
               f"brain ttft {stats.get('llm_ttft_ms', 0):.0f} ms ({stats.get('cached_tokens', 0)}/{stats.get('prompt_tokens', 0)} cached)\n")
-        record(f"voice-smoke-{profile_name_for(stats.get('brain', '')) or 'custom'}", {"voice_to_voice": latency_ms,
+        record(f"voice-smoke-{metrics_name(stats.get('brain', ''))}", {"voice_to_voice": latency_ms,
                "llm_ttft": stats.get("llm_ttft_ms", 0)}, **stats)
 
     if latencies:
         print(f"voice-to-voice: median {statistics.median(latencies):.0f} ms, max {max(latencies):.0f} ms over {len(latencies)} turns")
         print(f"stalls mid-reply: {len(stalls)}{f', longest {max(stalls) * 1000:.0f} ms' if stalls else ''}; "
-              f"her words vs Gemma's: {statistics.mean(errors):.1%} word error")
-    brain_rss = 0
-    for proc in psutil.process_iter():
-        try:
-            if "mlx_vlm.server" in " ".join(proc.cmdline()):
-                brain_rss += proc.memory_info().rss
-        except psutil.Error:
-            continue
+              f"her speech vs her words: {statistics.mean(errors):.1%} word error")
     import mlx.core as mx
 
-    print(f"memory: voice process peak {mx.get_peak_memory() / 2**30:.1f} GB MLX + {psutil.Process().memory_info().rss / 2**30:.1f} GB RSS; "
-          f"brain server {brain_rss / 2**30:.1f} GB RSS")
+    print(f"memory ({omni.configured()}): peak {mx.get_peak_memory() / 2**30:.1f} GB MLX, "
+          f"{psutil.Process().memory_info().rss / 2**30:.1f} GB RSS")
     print(f"replies saved in {OUT_DIR}")
     print(f"session log: {session_path}")
 

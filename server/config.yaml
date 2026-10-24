@@ -5,26 +5,6 @@
 paths:
   models_dir: models                 # all weights + HF caches live here (git-ignored)
 
-brain:                               # Gemma 4 Heretic on mlx_vlm.server (OpenAI-compatible, text + images): every word she says
-  host: 127.0.0.1
-  port: 8080
-  profile: fast                      # which brain `make server` loads; override per run: `make server BRAIN=dense`
-  profiles:                          # both uncensored Heretic builds with vision kept; comparison in docs/decisions.md
-    fast:                            # MoE, ~4B active: ~200 ms to first token, 72 tok/s, 15.5 GB
-      model: mlx-community/gemma-4-26B-A4B-it-heretic-4bit
-      draft_model: null
-    dense:                           # 31B dense: better conversational awareness; ~690 ms to first token, 18-20 tok/s, ~19 GB
-      model: ailexleon/gemma-4-31B-it-qat-uncensored-heretic-mlx-vlm-4Bit
-      draft_model: mlx-community/gemma-4-31B-it-qat-assistant-4bit   # MTP speculative decoding
-  prefix_cache: true                 # sets APC_ENABLED=1
-  prefix_cache_disk_gb: 4            # SSD tier, stored in data/kv-cache (holds conversation content: private)
-  prefix_cache_checkpoint_tokens: 256    # restore points inside the system prompt, so a new conversation's first turn isn't cold
-  thinking: false
-  temperature: 1.0                  # sampling = the model's own generation_config defaults
-  top_p: 0.95
-  top_k: 64
-  max_reply_tokens: 200
-
 turn:
   vad:                               # Silero
     confidence: 0.7
@@ -33,25 +13,16 @@ turn:
   smart_turn:                        # Pipecat LocalSmartTurnAnalyzerV3 (Smart Turn v3.2, CPU ONNX)
     max_silence_secs: 1.0            # if Smart Turn thinks they're mid-thought, still answer after this much silence (3.0, then 1.5: felt slow; 1.0 since 2026-10-17)
 
-senses:                              # MiniCPM-o 4.5 hears them and voices her; it never writes her words (docs/decisions.md)
+senses:                              # what isn't the brain: MiniCPM-o's voice (omni.model: minicpm), hearing, her lips
   model: openbmb/MiniCPM-o-4_5       # Apache-2.0; `make models` converts it to MLX: models/MiniCPM-o-4_5-mlx-<bits>bit
-  bits: 8                            # 8: hearing ~0.48 s, peak ~13.7 GB. 4: ~0.32 s, ~9.4 GB. Same accuracy in the spike
+  bits: 8                            # 8: peak ~14 GB. 4: ~9.4 GB
   mlx_cache_gb: 2                    # cap on MLX's buffer cache in the voice process; uncapped it reached 50 GB in one session
-  codec: mlx-community/Step-Audio-2-token2wav                  # speech tokens -> 24 kHz audio in the reference voice
+  codec: mlx-community/Step-Audio-2-token2wav                  # MiniCPM-o's speech tokens -> 24 kHz audio in the reference voice
   speech_tokenizer: mlx-community/CosyVoice2-0.5B-S3Tokenizer  # reads the reference clip for the codec
   reference_voice: persona/voice/reference.wav                 # EARS speaker p056 (persona/voice/README.md)
-  hearing:                           # who transcribes them (server/voice/hearing.py); MiniCPM-o voices her either way
-    engine: parakeet                 # parakeet: ~20 ms per utterance (since 2026-10-17, for speed) | minicpm: ~0.5 s
-    parakeet:
-      model: mlx-community/parakeet-tdt-0.6b-v2   # English-only: v3 (multilingual) heard a lone "okay" as Russian "Окей"
-      unclear_below: 0.5             # sentence confidence (geometric mean token prob) under this: "may have misheard"
-    minicpm:
-      unclear_below: 0.75
-      listen_for_sounds: false       # also ask whether they laughed, sighed or cried (+~0.3 s per turn). Off since 2026-10-17
-  tone:                              # how they sound compared with their usual (server/voice/tone.py), on the CPU
-    affect_model: models/w2v2-L-robust-12   # audeering wav2vec2, arousal/valence/dominance; CC BY-NC-SA 4.0
-    affect_url: https://zenodo.org/api/records/6221127/files/w2v2-L-robust-12.6bc4a7fd-1.1.0.zip/content
-  speech:
+  hearing:                           # the model hears their audio itself; Parakeet transcribes it for the turn, history and log
+    model: mlx-community/parakeet-tdt-0.6b-v2   # ~20 ms per utterance. English-only: v3 heard a lone "okay" as Russian "Окей"
+  speech:                            # MiniCPM-o's voice only (Qwen speaks for itself)
     chunk_growth: 3                  # first sentence (or two), then chunks up to 3x the last (server/voice/aggregation.py)
     first_chunk_min: 15              # chars: a shorter opening sentence waits for the next, so it can't leave a gap
     speed: 1.2                       # her speaking rate, pitch kept. p056 as is: ~160 wpm; 1.15: ~184; 1.3: ~208; 1.45: ~233
@@ -63,16 +34,17 @@ senses:                              # MiniCPM-o 4.5 hears them and voices her; 
     lead: 0.04                       # s her lips move ahead of the sound, as people's do
     threads: 2
 
-omni:                                # one model hears, thinks and speaks (`make omni MODEL=…`, `make omni-ab`); the A/B of 2026-10-23
+omni:                                # the one model that hears them, writes her reply and says it (decisions rows 32-33)
+  model: qwen                        # qwen | minicpm; per run: `make up MODEL=minicpm` (also voice, headset, voice-smoke)
   max_reply_tokens: 200
   temperature: 0.7
   top_p: 0.9
-  minicpm: {}                        # the senses model above, its own words in the cloned reference voice
+  minicpm: {}                        # the senses model above: its own words, in the cloned reference voice
   qwen:
     model: mlx-community/Qwen3-Omni-30B-A3B-Instruct-4bit   # Apache-2.0; thinker + talker + code2wav, ~20 GB
     speaker: chelsie                 # presets only: chelsie (female), ethan, aiden. It can't clone a voice
     code_first: 6                    # talker frames (80 ms each) in her first stretch of audio: she starts sooner
-    code_chunk: 25                   # frames per later stretch: the talker runs at ~0.8x real time
+    code_chunk: 25                   # most frames in a later stretch (they double up to it): the talker runs at ~0.3x real time
     code_context: 25                 # codes of left context each window is decoded with
     code_predictor_bits: 8           # it ships in bf16 and was 90% of each frame's time; 0 keeps it as shipped
 
@@ -127,7 +99,7 @@ body:                                # her body on the headset (docs/m5-body.md)
     seat_within_m: 4.0
 
 voice:
-  keep_gpu_warm: true                # tiny GPU work while the user speaks, so the brain isn't clocked down at turn end
+  keep_gpu_warm: true                # tiny GPU work while the user speaks, so the GPU isn't clocked down at turn end
   greet_on_connect: true             # she speaks first when you connect, like someone noticing you walk in
 
 persona:

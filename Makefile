@@ -1,4 +1,4 @@
-.PHONY: setup models up server chat voice omni omni-ab voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-clothes quest-arms quest-hands quest-mouth quest-mouth-timing quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models up voice omni-ab voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-clothes quest-arms quest-hands quest-mouth quest-mouth-timing quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -17,36 +17,31 @@ setup:  ## install Python 3.12 + all server dependencies into .venv
 	uv sync
 	@mkdir -p data/metrics models
 
-models:  ## download every configured model (brains, MiniCPM-o senses) into models/
+models:  ## download every configured model (Qwen3-Omni, MiniCPM-o, Parakeet, lips) into models/
 	uv run python -m scripts.download_models
 
 check:  ## print machine + environment facts
 	uv run python -m scripts.check_env
 
-up:  ## (re)start everything she needs on this Mac in one terminal: brain, LiveKit, then her voice bot; Ctrl-C stops all. BRAIN=fast|dense
-	@BRAIN=$(BRAIN) scripts/up.sh
+# MODEL=qwen|minicpm on up, voice, headset, voice-smoke and persona-check: which model hears, writes and speaks
+# (default omni.model in server/config.yaml: qwen).
+MODEL_ENV = $(if $(MODEL),SILVERHAND_MODEL=$(MODEL))
 
-server:  ## brain LLM server; leave it running in its own terminal. BRAIN=fast|dense picks the profile
-	uv run python -m scripts.run_brain $(if $(BRAIN),--profile $(BRAIN))
+up:  ## (re)start everything she needs on this Mac in one terminal: LiveKit, then her voice bot; Ctrl-C stops both. MODEL=qwen|minicpm
+	@$(MODEL_ENV) scripts/up.sh
 
-chat:  ## text chat with the persona (needs `make server` running)
-	uv run python -m scripts.chat
+voice:  ## voice loop: talk to her in Chrome at http://localhost:7860. MODEL=qwen|minicpm
+	$(MODEL_ENV) uv run python -m server.voice.bot
 
-voice:  ## voice loop: talk to her in Chrome at http://localhost:7860 (needs `make server` running)
-	uv run python -m server.voice.bot
-
-omni:  ## one model hears, writes and speaks (the A/B): MODEL=minicpm|qwen, in Chrome at http://localhost:7860; no `make server`
-	uv run python -m server.voice.bot --omni $(or $(MODEL),qwen) $(if $(HEADSET),--headset)
-
-omni-ab:  ## scripted A/B of the omni models on recorded turns -> data/omni-ab/ (blind.html to rate them)
+omni-ab:  ## scripted A/B of the two models on recorded turns -> data/omni-ab/ (blind.html to rate them); MODEL= runs one
 	uv run python -m scripts.omni_ab $(MODEL)
 
 livekit:  ## the LiveKit server for the headset (dev keys, LAN only); leave it running in its own terminal
 	@command -v livekit-server >/dev/null || { echo "livekit-server not found: brew install livekit"; exit 1; }
 	livekit-server --dev --bind 0.0.0.0 --node-ip $(LAN_IP)
 
-headset:  ## voice loop reachable from the Quest over LiveKit (needs `make server` and `make livekit`); Chrome still works
-	uv run python -m server.voice.bot --headset
+headset:  ## voice loop reachable from the Quest over LiveKit (needs `make livekit`); Chrome still works. MODEL=qwen|minicpm
+	$(MODEL_ENV) uv run python -m server.voice.bot --headset
 
 body-smoke:  ## fake headset over LiveKit: room + poses + recorded speech in; checks her audio, intents and timing
 	uv run python -m scripts.body_smoke
@@ -128,11 +123,11 @@ quest-run:  ## start the app on the headset
 quest-logs:  ## the app's Unity logs from the headset
 	adb logcat -s Unity:V LiveKit:V AndroidRuntime:E
 
-voice-smoke:  ## scripted voice test: recorded user speech in; her replies timed, checked for stalls, transcribed back
-	uv run python -m scripts.voice_smoke
+voice-smoke:  ## scripted voice test: recorded user speech in; her replies timed, checked for stalls, transcribed back. MODEL=
+	$(MODEL_ENV) uv run python -m scripts.voice_smoke
 
-persona-check:  ## scripted prompts that test for assistant habits and willingness to disagree
-	uv run python -m scripts.persona_check
+persona-check:  ## scripted prompts that test for assistant habits and willingness to disagree (text only). MODEL=
+	$(MODEL_ENV) uv run python -m scripts.persona_check
 
 gesture-spike:  ## generated-gesture experiment (PLAN.md M8b): StreamTalk on her replies -> side-by-side videos in data/gesture-spike
 	models/gesture/.venv/bin/python scripts/gesture_spike.py --device cpu mps

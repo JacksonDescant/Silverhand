@@ -1,22 +1,22 @@
-"""Voice loop: talk to her from Chrome (`make voice`) or from the headset (`make headset`).
+"""Voice loop: talk to her from Chrome (`make voice`) or from the headset (`make headset`; `make up` starts LiveKit and
+this together).
 
-    make server     # the brain, in its own terminal (BRAIN=dense to switch)
     make voice      # then open http://localhost:7860 in Chrome and connect
     make livekit    # headset only: the LiveKit server, in its own terminal
     make headset    # like `make voice`, but reachable from the Quest on the LAN, over LiveKit
+    MODEL=minicpm   # on any of them: the other model (default: omni.model in server/config.yaml, qwen)
 
 Pipeline:
-    mic → MiniCPM-o hearing → user turn (Silero VAD + Smart Turn v3.2) → Gemma (brain) → body → MiniCPM-o voice → speaker
+    mic → hearing (keeps their audio; Parakeet transcribes) → user turn (Silero VAD + Smart Turn v3.2)
+        → brain (one model hears them, writes, and with qwen speaks) → body → [minicpm: its voice] → speaker
 
 The headset asks the runner for a session (POST /start {"transport": "livekit"}), gets back a LiveKit url and
 token, and joins the room the bot is in. Its data-channel messages (protocol/README.md) go to the body stage
 (server/voice/body.py), which sends her intents back. The browser client never says hello, so it gets no body.
 
-Gemma writes every word; MiniCPM-o only hears and speaks. `--omni minicpm|qwen` (`make omni MODEL=…`) puts one
-model in place of all three instead: it hears their audio, writes and speaks (server/voice/omni.py). Chrome's echo cancellation keeps her voice from the
-laptop speakers out of the mic, so interruptions work without headphones. She greets you when you connect.
-Each turn (what she heard, what she said, timings) is logged to data/sessions/<start time>.jsonl, and its
-timings to data/metrics/voice-<brain profile>.jsonl (`make bench`).
+Chrome's echo cancellation keeps her voice from the laptop speakers out of the mic, so interruptions work without
+headphones. She greets you when you connect. Each turn (what she heard, what she said, timings) is logged to
+data/sessions/<start time>.jsonl, and its timings to data/metrics/voice-<model>.jsonl (`make bench`).
 """
 
 import asyncio
@@ -45,20 +45,18 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
 from server.body.world import WorldState
-from server.brain.client import BrainClient
 from server.brain.prompt import load_stable_prefix
 from server.config import load_config, local_model_path, repo_path, senses_model_dir
 from server.voice import minicpm, mlx_thread, mouth, omni
 from server.voice.body import BodyBridge
 from server.voice.brain import BrainProcessor, GreetFrame
-from server.voice.hearing import Hearing, load_parakeet, minicpm_ears, parakeet_ears
-from server.voice.speech import MiniCPMSpeech
-from server.voice.tone import AffectModel, Tone
+from server.voice.hearing import Hearing, load_parakeet, parakeet_ears
+from server.voice.speech import LipSections, MiniCPMSpeech
 
 
 @lru_cache(maxsize=1)
 def load_senses():
-    """MiniCPM-o (model, processor), loaded once and shared by hearing, speech and every session."""
+    """MiniCPM-o (model, processor), loaded once and shared by its brain, its voice and every session."""
     model_dir = senses_model_dir()
     if not model_dir.exists():
         sys.exit(f"{model_dir} is missing: run `make models`")
@@ -78,20 +76,11 @@ def load_voice() -> minicpm.Voice:
 
 
 def ears() -> dict:
-    """The configured transcriber (senses.hearing.engine) as Hearing's arguments."""
-    hearing = load_config()["senses"]["hearing"]
-    engine = hearing["engine"]
-    if engine == "parakeet":
-        model_dir = local_model_path(hearing["parakeet"]["model"])
-        if not model_dir.exists():
-            sys.exit(f"{model_dir} is missing: run `make models`")
-        return {"ears": parakeet_ears(load_parakeet(model_dir)), "engine": "parakeet-tdt-0.6b-v2",
-                "unclear_below": hearing["parakeet"]["unclear_below"]}
-    if engine == "minicpm":
-        model, processor = load_senses()
-        return {"ears": minicpm_ears(model, processor, hearing["minicpm"]["listen_for_sounds"]), "engine": "MiniCPM-o-4_5",
-                "unclear_below": hearing["minicpm"]["unclear_below"]}
-    sys.exit(f"unknown senses.hearing.engine {engine!r}: parakeet or minicpm")
+    """Parakeet, as Hearing's arguments."""
+    model_dir = local_model_path(load_config()["senses"]["hearing"]["model"])
+    if not model_dir.exists():
+        sys.exit(f"{model_dir} is missing: run `make models`")
+    return {"ears": parakeet_ears(load_parakeet(model_dir)), "engine": "parakeet-tdt-0.6b-v2"}
 
 
 @lru_cache(maxsize=1)
@@ -105,15 +94,6 @@ def load_lips() -> mouth.Recogniser | None:
     return mouth.Recogniser(model_dir, threads=lips["threads"])
 
 
-@lru_cache(maxsize=1)
-def load_affect() -> AffectModel | None:
-    model_dir = repo_path(load_config()["senses"]["tone"]["affect_model"])
-    if not (model_dir / "model.onnx").exists():
-        logger.warning(f"{model_dir} is missing (`make models`): tone of voice without arousal/valence")
-        return None
-    return AffectModel(model_dir)
-
-
 @dataclass
 class VoiceStages:
     """Everything between audio in and audio out. The browser bot and scripts/voice_smoke.py share it."""
@@ -122,7 +102,7 @@ class VoiceStages:
     user_agg: FrameProcessor
     brain: BrainProcessor
     body: BodyBridge
-    speech: MiniCPMSpeech | None  # None: the brain speaks for itself (omni qwen)
+    speech: MiniCPMSpeech | None  # None: the brain speaks for itself (qwen)
     assistant_agg: FrameProcessor
 
     def pipeline(self, audio_in: FrameProcessor, audio_out: FrameProcessor) -> Pipeline:
@@ -167,30 +147,16 @@ def connect(brain: BrainProcessor, assistant_agg: FrameProcessor) -> None:
 
 
 def build_stages() -> VoiceStages:
+    """One model hears, writes and speaks (server/voice/omni.py): omni.configured(), qwen by default."""
     cfg = load_config()
-    hearing = Hearing(**ears(), tone=Tone(load_affect()))  # their usual is learned per session
+    which = omni.configured()
+    hearing = Hearing(**ears())
     world = WorldState()
-    brain = BrainProcessor(
-        client=BrainClient(),
-        stable_prefix=load_stable_prefix(repo_path(cfg["persona"]["character_file"])),
-        keep_gpu_warm=cfg["voice"]["keep_gpu_warm"],
-        take_readings=hearing.take_readings,
-        body_context=world.context,
-    )
-    body = BodyBridge(world=world, cfg=cfg["body"], log_path=brain.session.path.with_suffix(".body.jsonl"))
-    speech = speech_stage(lambda: brain.replying_to)
-    user_agg, assistant_agg = turn_aggregators(cfg)
-    connect(brain, assistant_agg)
-    return VoiceStages(hearing, user_agg, brain, body, speech, assistant_agg)
-
-
-def build_omni_stages(which: str) -> VoiceStages:
-    """One model hears, writes and speaks (server/voice/omni.py). Parakeet transcribes only for the log."""
-    cfg = load_config()
-    hearing = omni.OmniEars(**ears())
-    world = WorldState()
-    brain = omni.OmniProcessor(omni=omni.load(which), ears=hearing,
-                               stable_prefix=omni.load_omni_prefix(repo_path(cfg["persona"]["character_file"])))
+    lips = cfg["senses"]["mouth"]
+    brain = BrainProcessor(omni=omni.load(which), hearing=hearing,
+                           stable_prefix=load_stable_prefix(repo_path(cfg["persona"]["character_file"])),
+                           keep_gpu_warm=cfg["voice"]["keep_gpu_warm"], body_context=world.context,
+                           lips=(lambda: LipSections(load_lips(), lips["fps"], lips["lead"])) if load_lips() else None)
     body = BodyBridge(world=world, cfg=cfg["body"], log_path=brain.session.path.with_suffix(".body.jsonl"))
     speech = speech_stage(lambda: brain.replying_to) if which == "minicpm" else None
     user_agg, assistant_agg = turn_aggregators(cfg)
@@ -208,11 +174,8 @@ def make_transport(runner_args: RunnerArguments):
     return SmallWebRTCTransport(webrtc_connection=runner_args.webrtc_connection, params=params), True
 
 
-OMNI = os.environ.get("SILVERHAND_OMNI", "")  # set by --omni, read again in each session
-
-
 async def bot(runner_args: RunnerArguments):
-    stages = build_omni_stages(OMNI) if OMNI else build_stages()
+    stages = build_stages()
     transport, rtvi = make_transport(runner_args)
     worker = PipelineWorker(
         stages.pipeline(transport.input(), transport.output()),
@@ -277,27 +240,23 @@ def setup_headset() -> str:
 
 
 def main() -> None:
-    global OMNI
     cfg = load_config()
     headset = "--headset" in sys.argv
     if headset:
         sys.argv.remove("--headset")
-    if "--omni" in sys.argv:
-        i = sys.argv.index("--omni")
-        OMNI = os.environ["SILVERHAND_OMNI"] = sys.argv[i + 1]
-        del sys.argv[i : i + 2]
         host = setup_headset()
         logger.info(f"headset: POST http://{host}:{cfg['transport']['port']}/start {{\"transport\": \"livekit\"}}"
                     f" (LiveKit at {os.environ['LIVEKIT_URL']}; run `make livekit` first)")
-    if OMNI:
-        logger.info(f"loading {OMNI} (omni: one model hears, writes and speaks)…")
-        omni.load(OMNI)
-        if OMNI == "minicpm":
-            load_voice()
-    else:
-        logger.info("loading MiniCPM-o…")
-        load_voice()  # cached: every session shares it
-        load_affect()
+    if "--model" in sys.argv:  # read again in each session, through omni.configured()
+        i = sys.argv.index("--model")
+        os.environ["SILVERHAND_MODEL"] = sys.argv[i + 1]
+        del sys.argv[i : i + 2]
+    which = omni.configured()
+    logger.info(f"loading {which}…")
+    omni.load(which)  # cached: every session shares it
+    if which == "minicpm":
+        load_voice()
+    load_lips()
     ears()  # loads the transcriber now rather than on the first connect
     if not headset and "-t" not in sys.argv and "--transport" not in sys.argv:
         sys.argv += ["-t", "webrtc"]  # browser only; the headset mode serves both

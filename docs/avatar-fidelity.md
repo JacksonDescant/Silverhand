@@ -2,7 +2,7 @@
 
 In the headset she looked far worse than her MetaHuman in Unreal. On 2026-10-17 the user chose to win back realism
 on the headset itself, rather than give her a hologram look or render her on the Mac. Rendering on the Mac would
-share its GPU with Gemma and her voice, and reply timing comes first. This doc records where she starts and what
+share its GPU with her voice model, and reply timing comes first. This doc records where she starts and what
 each change buys, measured the same way every time.
 
 ## How it's measured

@@ -381,3 +381,12 @@ How it got there, in order:
 
 Sources: Qwen3-Omni https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct; MLX weights
 https://huggingface.co/mlx-community/Qwen3-Omni-30B-A3B-Instruct-4bit; MiniCPM-o 4.5 https://huggingface.co/openbmb/MiniCPM-o-4_5.
+
+## 2026-10-23 — Qwen3-Omni is her model; the two-model pipeline is removed
+
+The user: "lets have a toggle for either of these models, make qwen the default model. when transitioning, lets
+delete the models we are no longer using."
+
+| # | Area | Was | Now | Why |
+|---|---|---|---|---|
+| 33 | Her model, and what's gone | Gemma 4 Heretic (`mlx_vlm.server`, `make server`, fast/dense profiles) wrote her words; MiniCPM-o voiced them; a tone-of-voice add-on (prosody + audeering wav2vec2) wrote a `their voice` note; `make omni` was a side mode | **One model is the voice loop** (`make up`, `make voice`, `make headset`, `make voice-smoke`, `make persona-check`): `omni.model: qwen` (default) or `minicpm`, or `MODEL=` per run. The brain stage (`server/voice/brain.py`) drives it; hearing keeps their audio for it, and Parakeet's transcript only drives turn-taking, history and the log. With Qwen the brain stage also sends her lips, as sections polled every 50 ms: the first reached the fake headset at +0.41-0.44 s after her voice started (MiniCPM's path: +0.05-0.19 s). **Deleted:** the three Gemma weight folders (15 GB, 17 GB, 0.3 GB), the tone model (0.6 GB), Gemma's SSD prefix cache (`data/kv-cache`, 7.5 GB), and `make server`, `make chat`, `server/brain/client.py`, `template_patch.py`, `server/voice/tone.py`. | The user's call after decisions row 32. Qwen: faster in the A/B, pushed back on false memories more often, heard tone; costs her cloned voice (Chelsie preset) and 23 GB. Kept for the toggle: MiniCPM-o and its codec and speech tokenizer. Kept for the pipeline: Parakeet, the lips model. The headset path was checked with `make body-smoke --recorded` (Qwen: ~1.0-1.1 s voice-to-voice over LiveKit, speaking brackets, barge-in, mouth tracks). Lost for now: her brain no longer writes body tags (`<gesture=…>`, `<look=…>`, `<move=…>`), since Qwen's talker would read them aloud; the director still places her, turns her gaze and nods. Not yet tried in the headset. |

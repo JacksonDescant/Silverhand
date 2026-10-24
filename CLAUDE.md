@@ -18,15 +18,15 @@ It is also the user's **HCI course project**. The proposal asks whether a fully 
 - The **Mac is the brain server**; the headset/glasses are a thin client (camera, mic, pose, gaze, rendering). Keep all AI logic headset-independent so the client can later be swapped for AR glasses (XREAL Aura / Android XR or similar).
 - **No Docker.** Every server component runs natively on macOS (Docker Desktop idles at 2.5–4 GB and adds a VM layer).
 - **Strictly personal, non-commercial project.** Models with non-commercial licenses are acceptable. Paid tools are not; prefer free options.
-- **Spread load across compute units.** The brain LLM and MiniCPM-o (hearing and voice) own the GPU; prefer CPU or Neural Engine (CoreML) for everything else (turn detection, object detection).
+- **Spread load across compute units.** Her one model (Qwen3-Omni, or MiniCPM-o) owns the GPU; prefer CPU or Neural Engine (CoreML) for everything else (turn detection, lip-sync, object detection).
 
 ## Architecture
 
 ```
-Quest 3S / glasses (Unity client)                    MacBook Pro (Python server)
+Quest 3S / glasses (Unity client)                    MacBook Pro (Python server, one process: `make up`)
 ─────────────────────────────────                    ───────────────────────────
-mic audio        ──── WebRTC audio ────────────────▶ VAD (Silero) → Smart Turn v3.2 → hearing (Parakeet v2; MiniCPM-o switchable)
-passthrough frames ── video / keyframes (1–5 fps) ─▶ Detector (YOLOE CoreML) / MiniCPM-o sight notes (M6) / brain vision on demand
+mic audio        ──── WebRTC audio ────────────────▶ VAD (Silero) → Smart Turn v3.2 → their turn's audio (+ Parakeet transcript for history/log)
+passthrough frames ── video / keyframes (1–5 fps) ─▶ Detector (YOLOE CoreML) / her model's vision on demand (M6)
 head pose, gaze, ─── data channel (JSON) ─────────▶ World state
 scene labels                                               │
                                                            ▼
@@ -34,42 +34,39 @@ scene labels                                               │
                                                              plus data/companion.db for diary & relationship summary)
                                                            │
                                                            ▼
-                                           Brain LLM (Gemma 4 Heretic: fast 26B MoE / dense 31B, mlx_vlm.server, prefix cache, text+vision)
-                                                           │  text + inline tags
-                                                           ▼
-                                           Tag parser → voice (MiniCPM-o 4.5 speaks Gemma's exact words, cloned reference voice)
+                                           One omni model hears their audio, writes her reply and says it
+                                           (`omni.model`: Qwen3-Omni 30B-A3B, default | MiniCPM-o 4.5; in-process MLX, persona prefix cached)
 avatar playback  ◀─── WebRTC audio ────────────────        │
-lip-sync (uLipSync → later server-side face curves)        │
-avatar intents   ◀─── data channel (JSON) ─────────  Intents: brain tags + BodyDirector (gaze, nods, placement; CPU)
+lip-sync         ◀─── data channel (mouth tracks) ─  Phonemes from her own audio (CPU)
+avatar intents   ◀─── data channel (JSON) ─────────  Intents: BodyDirector (gaze, nods, placement; CPU)
 ```
 
 Orchestration: **Pipecat** (Python).
 Transport:
 - **Browser dev client (M2–M4):** Pipecat **SmallWebRTC** with Pipecat's prebuilt client in Chrome, which provides echo cancellation.
-- **Headset:** LiveKit Unity SDK plus Pipecat `LiveKitTransport` and a local `livekit-server` (`make livekit`, `make headset`; `make up` restarts the brain, LiveKit and the bot together in one terminal). It passed the headset check on 2026-10-16 (`docs/transport-spike.md`). Pipecat has no Unity SDK, and `com.unity.webrtc` is deprecated.
+- **Headset:** LiveKit Unity SDK plus Pipecat `LiveKitTransport` and a local `livekit-server` (`make livekit`, `make headset`; `make up` restarts LiveKit and the bot together in one terminal). It passed the headset check on 2026-10-16 (`docs/transport-spike.md`). Pipecat has no Unity SDK, and `com.unity.webrtc` is deprecated.
 
 ## Model choices (verify before installing)
 
 | Layer | Primary | Fallback |
 |---|---|---|
-| Brain + vision | Toggle `brain.profile` (or `make server BRAIN=…`): **fast** is Gemma 4 26B-A4B Heretic 4-bit (default); **dense** is Gemma 4 31B QAT Heretic 4-bit plus its MTP drafter. Both are uncensored, keep vision, and are served by `mlx_vlm.server` (`APC_ENABLED=1`). | Only if both disappoint: stock Gemma 4 QAT 4-bit, Qwen3.6-35B-A3B 4-bit (thinking off), Gryphe StyleTune-V2. oMLX as alternate server. |
-| Senses: voice | **MiniCPM-o 4.5** (`openbmb/MiniCPM-o-4_5`, Apache-2.0), converted by `make models` to MLX 8-bit and run in-process with mlx-vlm. It voices Gemma's replies by teacher forcing, so it never writes a word of its own. StepAudio2 token2wav renders the audio. | OpenBMB VoxCPM2 (mlx-audio) |
-| Senses: hearing | **Parakeet-TDT v2** (`mlx-community/parakeet-tdt-0.6b-v2`, parakeet-mlx), ~40 ms per utterance; `senses.hearing.engine: parakeet` (since 2026-10-17, for speed) | MiniCPM-o 4.5 (`engine: minicpm`, ~0.5 s; can also hear laughs/sighs) |
+| Brain + voice + hearing (one model) | Toggle `omni.model` (or `make up MODEL=…`): **Qwen3-Omni 30B-A3B** (`mlx-community/Qwen3-Omni-30B-A3B-Instruct-4bit`, Apache-2.0; default since 2026-10-23) hears their audio, writes, and speaks while still writing; preset voice only (Chelsie), ~23 GB. **MiniCPM-o 4.5** (`openbmb/MiniCPM-o-4_5`, converted by `make models` to MLX 8-bit) does the same in the cloned reference voice, ~15 GB; StepAudio2 token2wav renders its audio. Both run in-process with mlx-vlm 0.7.2 (`server/voice/omni.py`; decisions rows 32–33). | — |
+| Transcript | **Parakeet-TDT v2** (`mlx-community/parakeet-tdt-0.6b-v2`, parakeet-mlx), ~20 ms per utterance: only for turn-taking, history and the session log; the model hears the audio itself | — |
 | VAD / turn-taking | Silero VAD + Pipecat Smart Turn v3.2 (`LocalSmartTurnAnalyzerV3`, CPU) | — |
-| Tone of voice | Sound cues from MiniCPM-o (laughing/sighing/crying), plus prosody and audeering wav2vec2 arousal/valence (ONNX, CPU) against the user's own baseline, as a `their voice` context note | — |
-| Reference voice | EARS speaker p056: a real woman, 18–25, recorded for speech research (CC BY-NC 4.0); `persona/voice/reference.wav`, see its README | — |
+| Reference voice | EARS speaker p056: a real woman, 18–25, recorded for speech research (CC BY-NC 4.0); `persona/voice/reference.wav`, see its README. MiniCPM-o only: Qwen3-Omni can't clone | — |
 | Object detection | YOLOE → CoreML + ByteTrack | — |
 | Memory | Mem0 (local mode) + Qdrant embedded + Qwen3-Embedding-0.6B (MLX); `data/companion.db` for episodes/diary/relationship summary | DIY SQLite (FTS5 + sqlite-vec) |
 | Headset transport | LiveKit Unity SDK 2.1 + Pipecat `LiveKitTransport` + local `livekit-server` (passed on the Quest 3S, 2026-10-16) | Pipecat WebSocket transport |
 | Avatar (free only) | **MetaHuman** (UE 5.8 on the Mac → face baked to ARKit shapes in Blender → Unity, LOD2–3; `docs/avatar-pipeline.md`) | MetaPerson Creator; Microsoft Rocketbox (MIT) |
 | Lip-sync | **Server-side phonemes** from her own audio (`bookbot/wav2vec2-ljspeech-gruut`, Apache-2.0, ONNX on the CPU) → visemes with coarticulation → `mouth` tracks of her ARKit + speech shapes, anchored on the headset to her voice's onsets (since 2026-10-22, decisions row 31) | uLipSync on her incoming voice audio; NVIDIA Audio2Face-3D ONNX (SDK is CUDA-only) |
-| Full-duplex | Watch-list only: MiniCPM-o duplex via llama.cpp-omni, but only MiniCPM's own LLM can drive it (PLAN.md M8) | — |
+| Full-duplex | Watch-list only: MiniCPM-o duplex via llama.cpp-omni, driven by MiniCPM's own LLM (now an option: `omni.model: minicpm`; PLAN.md M8) | — |
 
-These were chosen in September 2026 and revised on 2026-09-24 and 2026-10-16; see `docs/decisions.md` for the reasoning and sources. The ecosystem moves fast. **Before installing any model or package, check its current name, repo, and Apple Silicon support.** If something has been superseded or broken, tell the user rather than silently substituting.
+These were chosen in September 2026 and revised on 2026-09-24, 2026-10-16 and 2026-10-23; see `docs/decisions.md` for the reasoning and sources. The ecosystem moves fast. **Before installing any model or package, check its current name, repo, and Apple Silicon support.** If something has been superseded or broken, tell the user rather than silently substituting.
 
-### Superseded / avoid (as of 2026-10-16)
+### Superseded / avoid (as of 2026-10-23)
 
-- **`mlx_lm.server`** is text-only. Use `mlx_vlm.server` so that one model handles both text and vision.
+- **Two models, one writing and one speaking (dropped 2026-10-23).** Gemma 4 Heretic (fast 26B / dense 31B on `mlx_vlm.server`) wrote her words and MiniCPM-o read them aloud by teacher forcing; the voice never chose how to say anything and the model that heard never answered. Replaced by one omni model; the Gemma weights, its server (`make server`) and the tone-of-voice add-on (audeering wav2vec2) were removed (decisions row 33).
+- **`mlx_lm.server`** is text-only.
 - **Graphiti** is fragile with local models: multi-call extraction, dropped dates and episodes, about 34 s per ingest. It also needs a Docker graph DB.
 - **Ready Player Me** shut down on 2026-01-31.
 - **Meta Avatars SDK** has reached end-of-feature (v40 is the final release).
@@ -77,7 +74,7 @@ These were chosen in September 2026 and revised on 2026-09-24 and 2026-10-16; se
 - **`com.unity.webrtc`** is deprecated, breaks on Unity 6.4+, and the Android XR glasses need Unity 6.5+.
 - **Separate TTS models (dropped 2026-10-16).** Higgs TTS 3 and Qwen3-TTS (plus VoiceDesign) were replaced by MiniCPM-o 4.5. Parakeet was dropped too, then came back for hearing on 2026-10-17 (decisions row 26).
 - **mlx-community MiniCPM-o 4.5 ports (4/5-bit).** They were converted without the speech weights, so they only understand. Convert `openbmb/MiniCPM-o-4_5` with the current mlx-vlm (`make models` does this).
-- **Emotion or pace instructions to MiniCPM-o.** With teacher-forced speech they nudge delivery at random rather than in the asked direction.
+- **Emotion or pace instructions to MiniCPM-o.** With teacher-forced speech they nudged delivery at random rather than in the asked direction.
 - **PersonaPlex-7B (MLX).** 8-bit runs slower than real time on an M2 Max, which has more memory bandwidth than an M5 Pro; 4-bit is garbled; only preset voices. Re-evaluate when a full-duplex MLX model runs below 0.7× real time and supports a custom voice.
 
 ## Conventions

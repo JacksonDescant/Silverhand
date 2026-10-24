@@ -1,23 +1,27 @@
-"""The brain stage of the voice pipeline. It stands in for Pipecat's LLM service.
+"""The brain stage of the voice pipeline: one model hears them, writes her reply and (qwen) says it. It stands in
+for Pipecat's LLM service. The model is `omni.model` (server/voice/omni.py): qwen (default) or minicpm.
 
 It keeps the M1 conversation design instead of Pipecat's own context:
-- the byte-identical stable prefix,
+- the byte-identical stable prefix (persona + standing rules), cached once per session,
 - a context block only when something changed,
-- history exactly as sent, so the MLX prefix cache hits every turn.
+- history exactly as sent.
 
-Tags are parsed out of the stream, so her voice gets clean speech. Body, emotion and sound tags go on as
-TagCueFrame, marked with where they fall in her speech, for the body (server/voice/body.py).
+Each turn the model gets the conversation so far as text and their latest turn as audio (hearing.py keeps it), so
+it hears how they said it. The transcript only goes into history and the session log.
 
 Input: LLMContextFrame from the user aggregator (only the last user message is used), or GreetFrame when
 someone connects, so she speaks first like a person who notices you walk in.
-Output: LLMFullResponseStartFrame, LLMTextFrame (clean speech), TagCueFrame, LLMFullResponseEndFrame.
+Output, minicpm: LLMFullResponseStartFrame, LLMTextFrame, LLMFullResponseEndFrame; MiniCPMSpeech voices the text.
+Output, qwen: the same brackets around TTSStartedFrame, TTSAudioRawFrame + TTSTextFrame (her voice and its words),
+her lips (mouth messages, as MiniCPMSpeech sends them), TTSStoppedFrame.
 
 History records what she actually said:
-- A reply that finishes normally is committed raw, with tags, so the model keeps seeing its own markup.
+- A reply that finishes normally is committed whole.
 - If she's cut off, the committed text is the part that was spoken plus a dash. This comes from the
   assistant aggregator, via assistant_turn_stopped(), so she knows she was interrupted and where.
 - If she's cut off before saying anything, the user was only pausing mid-thought ("I'm thinking about getting
-  a cat." ... "but my apartment's small"). Her reply is dropped and the two halves become one user message.
+  a cat." ... "but my apartment's small"). Her reply is dropped and the two halves become one user message, and
+  she hears both halves' audio.
 
 Every turn is written to the session log (server/voice/session_log.py).
 """
@@ -28,7 +32,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from loguru import logger
+import numpy as np
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     DataFrame,
@@ -37,33 +41,29 @@ from pipecat.frames.frames import (
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     LLMTextFrame,
+    OutputTransportMessageUrgentFrame,
+    TTSAudioRawFrame,
+    TTSStartedFrame,
+    TTSStoppedFrame,
+    TTSTextFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.utils.text.base_text_aggregator import AggregationType
 
-from server.brain.client import BrainClient
 from server.brain.prompt import NO_MEMORIES, ChangedContext, Conversation, describe_time, part_of_day
-from server.brain.tags import Dropped, Event, TagParser, Text, describe, parse_all
-from server.voice import mlx_thread
-from server.voice.body import TagCueFrame
-from server.voice.hearing import UNCLEAR_MARKER
+from server.voice import mlx_thread, omni
+from server.voice.hearing import Hearing
 from server.voice.session_log import SessionLog, Turn
-from server.voice.tone import Reading, voice_note
 
-UNCLEAR_NOTE = "their last words were hard to make out; you may have misheard them"
 ARRIVAL_NOTE = "they just got here"
 
 
 @dataclass
 class GreetFrame(DataFrame):
     """Queued when a client connects: she reacts to them arriving instead of waiting to be spoken to."""
-
-
-def split_unclear(text: str) -> tuple[str, bool]:
-    """Strip hearing's unclear markers (the aggregator may have joined several transcripts). Returns (text, unclear)."""
-    return text.replace(UNCLEAR_MARKER, "").strip(), UNCLEAR_MARKER in text
 
 
 def last_user_text(context) -> str:
@@ -77,14 +77,13 @@ def last_user_text(context) -> str:
 
 
 class BrainProcessor(FrameProcessor):
-    def __init__(self, *, client: BrainClient, stable_prefix: str, keep_gpu_warm: bool,
-                 take_readings: Callable[[], list[Reading]] | None = None,
-                 body_context: Callable[[], tuple[dict[str, str], dict[str, str]]] | None = None, **kwargs):
+    def __init__(self, *, omni, hearing: Hearing, stable_prefix: str, keep_gpu_warm: bool = False,
+                 body_context: Callable[[], tuple[dict[str, str], dict[str, str]]] | None = None,
+                 lips: Callable[[], object] | None = None, **kwargs):
         super().__init__(**kwargs)
-        self._client = client
-        self._take_readings = take_readings  # how they sounded (hearing.py), per turn
+        self._omni, self._hearing = omni, hearing
         self._body_context = body_context  # room, where she is, where they are (server/body/world.py)
-        self._reply_chars = 0  # clean speech so far in the current reply: where her tags fall
+        self._lips = lips  # makes a speech.LipSections per reply, when the brain speaks for itself (qwen)
         self._convo = Conversation(stable_prefix)
         self._context = ChangedContext()
         self._keep_gpu_warm = keep_gpu_warm
@@ -96,31 +95,19 @@ class BrainProcessor(FrameProcessor):
         self._reply_audible = False  # some of the current reply reached the speaker
         self._pending_user: tuple[str, dict[str, str]] | None = None  # (text, context fields) of the open turn
         self._carry: tuple[str, dict[str, str]] | None = None  # a turn she never answered, merged into the next
+        self._turn_audio: np.ndarray | None = None  # what the open turn sounded like
         self._turn = Turn()  # timings of the turn in progress
         self._replying: Turn | None = None  # the turn her current reply belongs to
-        self.replying_to = ""  # what her current reply answers; her voice uses it for prosody
+        self.replying_to = ""  # what her current reply answers; MiniCPM's voice uses it for prosody
         self.session = SessionLog()
-        self.stats_log: list[dict] = []  # every turn's brain stats, for scripts/voice_smoke.py
+        self.stats_log: list[dict] = []  # every turn's model stats, for scripts/voice_smoke.py
 
     def can_generate_metrics(self) -> bool:
         return True
 
-    async def warm_up(self, wait_s: float = 120) -> bool:
-        """Prefill the stable prefix once, so its cache checkpoints exist before the first real turn.
-
-        Waits for the brain server if it isn't up yet. A skipped warm-up made one real first reply
-        fully cold (0 of 2,340 tokens cached, 2.1 s to first token).
-        """
-        deadline = time.monotonic() + wait_s
-        while not (model := await self._client.aloaded_model()):
-            if time.monotonic() > deadline:
-                logger.error("brain server isn't running; start it with `make server`")
-                return False
-            logger.warning("waiting for the brain server (`make server`)…")
-            await asyncio.sleep(2)
-        messages = [{"role": "system", "content": self._convo.stable_prefix}, {"role": "user", "content": "(warming up)"}]
-        await self._client.acomplete(messages, model, max_tokens=1)
-        logger.info(f"brain warm: {model.rsplit('/', 1)[-1]}")
+    async def warm_up(self) -> bool:
+        """Read the persona into its cache and compile the kernels before anyone talks (omni.warm)."""
+        await mlx_thread.run(omni.warm, self._omni, self._convo.stable_prefix)
         return True
 
     def assistant_turn_stopped(self, spoken: str, interrupted: bool) -> None:
@@ -139,8 +126,7 @@ class BrainProcessor(FrameProcessor):
             self._carry = self._pending_user
         else:
             if self._interrupted:
-                said = (self._spoken or parse_all(raw)[0]).strip()
-                raw = f"{said}—"  # the dash tells her she was cut off here
+                raw = f"{(self._spoken or raw).strip()}—"  # the dash tells her she was cut off here
             self._convo.commit(raw)
         self._pending, self._reply, self._spoken, self._interrupted, self._reply_audible = False, [], None, False, False
 
@@ -171,70 +157,86 @@ class BrainProcessor(FrameProcessor):
                 self._replying.bot_started = time.time()
         await self.push_frame(frame, direction)
 
-    async def _push_events(self, events: list[Event]) -> None:
-        for event in events:
-            if isinstance(event, Text):
-                self._reply_chars += len(event.text)
-                await self.push_frame(LLMTextFrame(event.text))
-                continue
-            logger.debug(f"tag {describe(event)}")
-            if not isinstance(event, Dropped):
-                await self.push_frame(TagCueFrame(event=event, offset=self._reply_chars))
+    async def _next_event(self, replies, lips):
+        """The model's next event. Her lips are worked out off the event loop meanwhile; each section goes out as
+        soon as it's ready, not with the next stretch of her voice: those come ~1-2 s apart, and the first section
+        reached the headset 1.3 s after her voice started (0.1-0.2 s with MiniCPM's voice)."""
+        step = asyncio.ensure_future(mlx_thread.run(next, replies, None))
+        try:
+            while lips and not step.done():
+                await asyncio.wait({step}, timeout=0.05)
+                await self._send_lips(lips)
+            return await step
+        except BaseException:
+            step.cancel()
+            raise
+
+    async def _send_lips(self, lips) -> None:
+        for message in lips.ready():
+            await self.push_frame(OutputTransportMessageUrgentFrame(message=message))
 
     async def _respond(self, text: str, extra_fields: dict[str, str] | None = None) -> None:
-        text, unclear = split_unclear(text)
+        audio = self._hearing.take_audio() if text else None
         if not text and not extra_fields:
             return
         self._commit_pending()
-        model = await self._client.aloaded_model()
-        if not model:
-            logger.error("brain server isn't running; start it with `make server`")
-            return
+        if self._carry and self._turn_audio is not None:  # a turn she never answered: she hears both halves
+            audio = self._turn_audio if audio is None else np.concatenate([self._turn_audio, audio])
+        self._turn_audio = audio
 
         now = datetime.now()
         body_fields, body_keys = self._body_context() if self._body_context else ({}, {})
         fields = self._context({"time": describe_time(now), "memories": NO_MEMORIES, **body_fields},
                                keys={"time": part_of_day(now), **body_keys})
         fields.update(extra_fields or {})
-        if unclear:
-            fields["hearing"] = UNCLEAR_NOTE
-        readings = self._take_readings() if self._take_readings else []
-        if voice := voice_note(readings):
-            fields["their voice"] = voice
         if self._carry:
             carried_text, carried_fields = self._carry
             text, fields, self._carry = f"{carried_text} {text}".strip(), {**carried_fields, **fields}, None
         self._pending_user = (text, fields)
         messages = self._convo.prepare(text, fields)
+        if audio is not None:  # the model hears them; the transcript is only kept for history
+            messages[-1] = {**messages[-1], "content": messages[-1]["content"].removesuffix(text).rstrip()}
         self._pending, self._reply = True, []
         turn, self._turn = self._turn, Turn()
         turn.heard, turn.llm_start = text or f"({fields.get('event', '')})", time.time()
-        turn.voice, turn.tone = voice, (readings[-1].values if readings else {})
         self.replying_to = turn.heard
         self._replying = turn
-        parser = TagParser()
-        self._reply_chars = 0
 
+        replies = self._omni.reply(messages, audio)
+        voiced = isinstance(self._omni, omni.QwenOmni)
+        lips = self._lips() if voiced and self._lips else None
+        said = bytearray()  # her voice so far this reply, for her lips
         await self.push_frame(LLMFullResponseStartFrame())
         await self.start_ttfb_metrics()
+        if voiced:
+            await self.push_frame(TTSStartedFrame())
         try:
-            async for delta in self._client.astream(messages, model):
+            while (event := await self._next_event(replies, lips)) is not None:
                 if not self._reply:
                     turn.llm_first_token = time.time()
                     await self.stop_ttfb_metrics()
-                self._reply.append(delta)
-                await self._push_events(parser.feed(delta))
-            await self._push_events(parser.flush())
-            stats = self._client.last_stats
-            turn.brain = {
-                "brain": model.rsplit("/", 1)[-1],
-                "prompt_tokens": stats.prompt_tokens,
-                "cached_tokens": stats.cached_tokens,
-                "tokens_per_s": round(stats.tokens_per_s, 1),
-            }
-            self.stats_log.append({"llm_ttft_ms": round(stats.ttft_ms, 1), **turn.brain})
-        except asyncio.CancelledError:
+                self._reply.append(event.text)
+                if isinstance(event, omni.Said):
+                    await self.push_frame(LLMTextFrame(event.text))
+                    continue
+                pcm = (np.clip(event.audio, -1, 1) * 32767).astype(np.int16).tobytes()
+                await self.push_frame(TTSAudioRawFrame(audio=pcm, sample_rate=omni.QWEN_RATE, num_channels=1))
+                if event.text.strip():  # joined with spaces by the assistant aggregator
+                    await self.push_frame(TTSTextFrame(event.text.strip(), aggregated_by=AggregationType.WORD))
+                if lips:
+                    said += pcm
+                    lips.made(said)
+                    await self._send_lips(lips)
+            if lips:
+                for message in await lips.finish(said):
+                    await self.push_frame(OutputTransportMessageUrgentFrame(message=message))
+            turn.brain = {"brain": self._omni.name, **self._omni.stats}
+            self.stats_log.append({"llm_ttft_ms": self._omni.stats.get("prefill_ms", 0), **turn.brain})
+        except BaseException:
             self._interrupted = True
+            mlx_thread.executor().submit(replies.close)  # after the step in progress
             raise
         finally:
+            if voiced:
+                await self.push_frame(TTSStoppedFrame())
             await self.push_frame(LLMFullResponseEndFrame())

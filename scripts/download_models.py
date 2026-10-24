@@ -1,7 +1,7 @@
 """Download model weights into models/<repo-name>/ inside the repo, so nothing lands in ~/.cache.
 
 Usage:
-    uv run python -m scripts.download_models            # every configured model (brains, senses, Parakeet, lips)
+    uv run python -m scripts.download_models            # every configured model (Qwen3-Omni, MiniCPM-o, Parakeet, lips)
     uv run python -m scripts.download_models <repo-id>  # any specific repo
 
 The senses model (MiniCPM-o) is converted to MLX at the configured bit width. The mlx-community conversions
@@ -12,10 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
-import urllib.request
-import zipfile
 
-from server.brain.template_patch import ensure_cache_consistent_template
 from server.config import load_config, local_model_path, models_dir, repo_path, senses_model_dir
 
 # Keep Hugging Face's own caches (xet chunks, tokens, locks) inside the repo too.
@@ -34,11 +31,6 @@ def download(repo_id: str, **kwargs) -> None:
     print(f"done: {size_gb:.1f} GB in {target}", flush=True)
 
 
-def brain(repo_id: str) -> None:
-    download(repo_id)
-    print(f"chat template: {ensure_cache_consistent_template(local_model_path(repo_id))}", flush=True)
-
-
 def senses() -> None:
     cfg = load_config()["senses"]
     for repo in (cfg["codec"], cfg["speech_tokenizer"]):
@@ -53,23 +45,6 @@ def senses() -> None:
                     "-q", "--q-bits", str(cfg["bits"])], check=True)
     shutil.rmtree(source)
     print(f"converted to {cfg['bits']}-bit MLX: {target}", flush=True)
-
-
-def affect() -> None:
-    """audeering's arousal/valence model, published as an ONNX export on Zenodo (not on Hugging Face)."""
-    tone = load_config()["senses"]["tone"]
-    target = repo_path(tone["affect_model"])
-    if (target / "model.onnx").exists():
-        print(f"{target} already downloaded", flush=True)
-        return
-    target.mkdir(parents=True, exist_ok=True)
-    archive = target / "model.zip"
-    print(f"{tone['affect_url']} -> {target} (610 MB; Zenodo can be slow)", flush=True)
-    urllib.request.urlretrieve(tone["affect_url"], archive)
-    with zipfile.ZipFile(archive) as z:
-        z.extractall(target)
-    archive.unlink()
-    print(f"done: {target}", flush=True)
 
 
 def lips() -> None:
@@ -91,12 +66,7 @@ if __name__ == "__main__":
         for repo in sys.argv[1:]:
             download(repo)
     else:
-        for profile in load_config()["brain"]["profiles"].values():
-            for repo in (profile["model"], profile.get("draft_model")):
-                if repo:
-                    brain(repo)
-        senses()
         download(load_config()["omni"]["qwen"]["model"])
-        download(load_config()["senses"]["hearing"]["parakeet"]["model"])
-        affect()
+        senses()
+        download(load_config()["senses"]["hearing"]["model"])
         lips()

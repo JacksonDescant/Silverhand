@@ -11,7 +11,7 @@ It reports, per turn:
 - the speaking_state brackets around her voice;
 - every intent and emotion, with when it arrived relative to the start of her voice;
 - what the director did while it was talking (gaze, nods).
-Timings go to data/metrics/body-smoke.jsonl. Needs `make server` and `make livekit` running.
+Timings go to data/metrics/body-smoke.jsonl. Needs `make livekit` running.
 `--recorded` speaks the voice smoke test's recorded lines (a real voice) instead of the synthesized ones.
 `--capture` also keeps what the headset would get of her, with when each piece arrived: her voice (voice.pcm, 16-bit
 mono at 24 kHz) and every message (capture.json), in data/body-smoke/capture/, so the headset's mouth timing can be

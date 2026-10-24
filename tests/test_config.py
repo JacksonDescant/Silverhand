@@ -1,11 +1,12 @@
 import pytest
 
-from server.config import brain_profile, load_config, models_dir, profile_name_for, senses_model_dir
+from server.config import load_config, models_dir, senses_model_dir
+from server.voice import omni
 
 
 def test_config_has_every_layer():
     cfg = load_config()
-    for section in ("brain", "turn", "senses", "memory", "transport", "persona", "metrics"):
+    for section in ("omni", "turn", "senses", "memory", "transport", "persona", "metrics"):
         assert section in cfg, section
 
 
@@ -15,13 +16,14 @@ def test_private_data_stays_under_data_dir():
     assert mem["companion_db"].startswith("data/")
 
 
-def test_brain_profiles():
-    assert brain_profile()["name"] == load_config()["brain"]["profile"]
-    dense = brain_profile("dense")
-    assert dense["draft_model"] and dense["model"] != brain_profile("fast")["model"]
-    assert profile_name_for("/x/models/" + dense["model"].split("/")[-1]) == "dense"
-    with pytest.raises(ValueError):
-        brain_profile("huge")
+def test_the_model_is_qwen_unless_asked_for_another(monkeypatch):
+    monkeypatch.delenv("SILVERHAND_MODEL", raising=False)
+    assert load_config()["omni"]["model"] == "qwen" == omni.configured()
+    monkeypatch.setenv("SILVERHAND_MODEL", "minicpm")
+    assert omni.configured() == "minicpm"
+    monkeypatch.setenv("SILVERHAND_MODEL", "gemma")
+    with pytest.raises(SystemExit):
+        omni.configured()
 
 
 def test_senses_model_is_the_local_mlx_conversion():
