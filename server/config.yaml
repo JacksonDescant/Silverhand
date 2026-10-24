@@ -63,6 +63,19 @@ senses:                              # MiniCPM-o 4.5 hears them and voices her; 
     lead: 0.04                       # s her lips move ahead of the sound, as people's do
     threads: 2
 
+omni:                                # one model hears, thinks and speaks (`make omni MODEL=…`, `make omni-ab`); the A/B of 2026-10-23
+  max_reply_tokens: 200
+  temperature: 0.7
+  top_p: 0.9
+  minicpm: {}                        # the senses model above, its own words in the cloned reference voice
+  qwen:
+    model: mlx-community/Qwen3-Omni-30B-A3B-Instruct-4bit   # Apache-2.0; thinker + talker + code2wav, ~20 GB
+    speaker: chelsie                 # presets only: chelsie (female), ethan, aiden. It can't clone a voice
+    code_first: 6                    # talker frames (80 ms each) in her first stretch of audio: she starts sooner
+    code_chunk: 25                   # frames per later stretch: the talker runs at ~0.8x real time
+    code_context: 25                 # codes of left context each window is decoded with
+    code_predictor_bits: 8           # it ships in bf16 and was 90% of each frame's time; 0 keeps it as shipped
+
 memory:
   backend: mem0                      # local mode, no Docker
   embedder_model: mlx-community/Qwen3-Embedding-0.6B-8bit

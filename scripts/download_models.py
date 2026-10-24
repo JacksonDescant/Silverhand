@@ -96,6 +96,7 @@ if __name__ == "__main__":
                 if repo:
                     brain(repo)
         senses()
+        download(load_config()["omni"]["qwen"]["model"])
         download(load_config()["senses"]["hearing"]["parakeet"]["model"])
         affect()
         lips()

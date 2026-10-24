@@ -1,4 +1,4 @@
-.PHONY: setup models up server chat voice voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-clothes quest-arms quest-hands quest-mouth quest-mouth-timing quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
+.PHONY: setup models up server chat voice omni omni-ab voice-smoke gesture-spike livekit headset body-smoke csharp quest-setup quest-scene quest-animations quest-poses quest-faces quest-clothes quest-arms quest-hands quest-mouth quest-mouth-timing quest-strip quest-gestures quest-perf quest-her quest-build quest-install quest-run quest-logs bench persona-check test check
 
 # Keep every download inside the repo: model weights, Hugging Face caches, and uv's managed Python.
 # (uv's package cache is set in pyproject.toml.)
@@ -34,6 +34,12 @@ chat:  ## text chat with the persona (needs `make server` running)
 
 voice:  ## voice loop: talk to her in Chrome at http://localhost:7860 (needs `make server` running)
 	uv run python -m server.voice.bot
+
+omni:  ## one model hears, writes and speaks (the A/B): MODEL=minicpm|qwen, in Chrome at http://localhost:7860; no `make server`
+	uv run python -m server.voice.bot --omni $(or $(MODEL),qwen) $(if $(HEADSET),--headset)
+
+omni-ab:  ## scripted A/B of the omni models on recorded turns -> data/omni-ab/ (blind.html to rate them)
+	uv run python -m scripts.omni_ab $(MODEL)
 
 livekit:  ## the LiveKit server for the headset (dev keys, LAN only); leave it running in its own terminal
 	@command -v livekit-server >/dev/null || { echo "livekit-server not found: brew install livekit"; exit 1; }

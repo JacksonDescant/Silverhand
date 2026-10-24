@@ -67,7 +67,7 @@ def user_audio() -> list[np.ndarray]:
 
 
 def wer(ref: str, hyp: str) -> float:
-    r, h = (re.sub(r"[^a-z' ]", " ", s.lower()).split() for s in (ref, hyp))
+    r, h = (re.sub(r"[^a-z' ]", " ", s.lower().replace("’", "'")).split() for s in (ref, hyp))
     dp = list(range(len(h) + 1))
     for i in range(1, len(r) + 1):
         prev, dp[0] = dp[0], i
@@ -125,11 +125,14 @@ class ReplyCapture(FrameProcessor):
 
 
 class ScriptedUser(FrameProcessor):
-    """Plays the user's lines at real-time pace, sending silence while she replies, like a live microphone."""
+    """Plays the user's lines at real-time pace, sending silence while she replies, like a live microphone.
+    `cut_in` maps a line's index to how many seconds of her reply to it play before the next line starts over her."""
 
-    def __init__(self, clips: list[np.ndarray], capture: ReplyCapture, results: list[dict]) -> None:
+    def __init__(self, clips: list[np.ndarray], capture: ReplyCapture, results: list[dict],
+                 lines: list[str] = USER_LINES, cut_in: dict[int, float] | None = None) -> None:
         super().__init__()
         self._clips, self._capture, self._results = clips, capture, results
+        self._lines, self._cut_in = lines, cut_in or {}
         self.done = asyncio.Event()
         self._samples_per_frame = IN_RATE * FRAME_MS // 1000
         self._next_frame_at = 0.0
@@ -154,18 +157,25 @@ class ScriptedUser(FrameProcessor):
     async def _converse(self) -> None:
         self._next_frame_at = time.perf_counter()
         await self._silence(1.0)
-        for line, clip in zip(USER_LINES, self._clips):
+        for i, (line, clip) in enumerate(zip(self._lines, self._clips)):
             await self._send(clip)
             self._capture.begin_turn(time.perf_counter())
-            waited = 0.0
+            waited, cut = 0.0, self._cut_in.get(i)
             while not self._capture.reply_finished() and waited < REPLY_TIMEOUT_S:
+                if cut is not None and self._capture.first_audio is not None and \
+                        time.perf_counter() - self._capture.first_audio >= cut:
+                    break  # the next line starts over her
                 await self._silence(0.1)
                 waited += 0.1
-            await self._capture.bot_stopped()
             capture = self._capture
+            if cut is None:
+                await capture.bot_stopped()
             self._results.append({"user": line, "first_audio": capture.first_audio, "turn_start": capture.turn_start,
                                   "audio": b"".join(capture.audio), "rate": capture.sample_rate,
-                                  "said": " ".join(capture.text), "stalls": capture.stalls})
+                                  "said": " ".join(capture.text), "stalls": list(capture.stalls), "cut_in": cut})
+            # Until the next line ends, her audio belongs to no turn: a reply to half a line that's then cut off
+            # (Smart Turn hears "Okay." as finished) once went down as a 3 s stall in the turn before.
+            capture.turn_start = None
         self.done.set()
 
 

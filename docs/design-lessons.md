@@ -21,6 +21,15 @@ Doing the speed-up inside the speech codec removed that. Sentences joined withou
 *Lesson:* audit each stage of a voice pipeline separately. "Faster" and "natural" pull against each other in
 the post-processing.
 
+**One mind, not a writer and a reader (2026-10-23).** "Our current setup with two models is not working": Gemma wrote
+her words and MiniCPM-o read them aloud, so the voice never chose how to say anything, and the model that heard
+them never answered. In a scripted A/B, one model hearing their audio, writing and speaking (MiniCPM-o 4.5 alone,
+or Qwen3-Omni alone) started speaking sooner than the two-model pipeline. Qwen also answered how the man in the
+recording sounded, not only what he said: "Wait, are you good? You sound kinda down." It costs a weaker brain than
+Gemma and, for Qwen, her cloned voice (decisions row 32). Untested live and in the headset.
+*Lesson (provisional):* hearing and speaking with the same model that thinks lets tone flow in both directions.
+A transcript in the middle drops it, however good each half is.
+
 ## Staying present
 
 **An always-present agent has to survive the device's own life cycle (2026-10-17).** Twice the user "couldn't

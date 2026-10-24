@@ -361,3 +361,23 @@ https://github.com/andypinxinliu/GestureLSM; EMAGE https://github.com/PantoMatri
 https://arxiv.org/abs/2602.18432; ARDY https://github.com/nv-tlabs/ardy and its Mac port
 https://github.com/trev222/ardy-macos-tools; FloodDiffusion https://github.com/AlayaLab/FloodDiffusion; DART
 https://github.com/zkf1997/DART; SAMP https://github.com/mohamedhassanmus/SAMP.
+
+## 2026-10-23 — One model instead of two: the omni A/B
+
+The user: "our current setup with two models is not working. we need one model that will be able to handle talking
+back and forth with the user natively and in the future have a long running memory and the ability to understand
+vision. importance is in that order."
+
+| # | Area | Was | Now | Why |
+|---|---|---|---|---|
+| 32 | One model hears, writes and speaks (A/B, not yet decided) | Gemma 4 writes every word, MiniCPM-o voices them by teacher forcing, Parakeet transcribes | **Both candidates run standalone behind the same turn-taking, persona and logging** (`server/voice/omni.py`, `make omni MODEL=minicpm\|qwen`, `make omni-ab`): **MiniCPM-o 4.5** hears their audio, writes its own reply and voices it in the cloned p056 voice; **Qwen3-Omni 30B-A3B** (`mlx-community/…-Instruct-4bit`, Apache-2.0) hears, writes, and speaks while still writing, in a preset voice (Chelsie). The Gemma pipeline is unchanged and stays the default until the user decides. | Scripted A/B on the voice smoke test's recorded lines, after fixes below; voice-to-voice pooled over all runs: **MiniCPM median 770 ms, p90 1.12 s (n=20); Qwen median 741 ms, p90 1.08 s (n=30)**, against **1.17 s median** for the Gemma pipeline on the same lines (last 15 `voice-smoke` turns, 2026-10-17 to 10-22). No stalls for either; her speech transcribed back matched her text within 0–3% word error, except that Qwen sometimes says a word or two after its text ends ("…You? Hey."). Peak memory 15 GB (MiniCPM) and 23 GB (Qwen), both inside the 45 GB budget with room for memory. Both see (one image question, outside the pipeline). Content: both ramble at times and invent experiences. Asked "why did you say you hate cats earlier" (she hadn't), Qwen pushed back clearly in 4 of 6 runs; MiniCPM went along with it in at least 2 of 5 ("Whoa, sorry, my bad!", "That was a lie"). Qwen also answered tone of voice ("You sound kinda down"). Not yet judged by ear (`data/omni-ab/blind.html`) or live. |
+
+How it got there, in order:
+- **Mac speech output for Qwen3-Omni already existed:** mlx-vlm 0.7.2 has its talker and code2wav. Its `generate_stream` writes the whole reply before any audio and decodes 300 frames (24 s) at a time, so `QwenOmni` drives the talker itself: one text token per 80 ms frame as the thinker writes, audio in stretches of 6, 12, then 24–25 frames.
+- **The code predictor ships in bf16 and took 49 of every 55 ms per frame.** Quantized to 8-bit at load (`omni.qwen.code_predictor_bits`) it takes 14 ms: her voice runs at ~0.3× real time instead of ~0.9×.
+- **The persona (~1,900 tokens) is read once and cached** for both models: first token 1.2–1.3 s → 0.15 s (MiniCPM), first audio 2.9–5 s → 0.5–0.6 s (Qwen). Cached and uncached logits agree on the top token.
+- **Both warm up on a second of noise** before the first turn (the audio encoder too): the first reply otherwise took 1.3–2.0 s.
+- **A harness bug, not a model, made the "stalls":** a reply to half a line ("Okay.") that got cut off was written into the previous turn's stall list as a ~3 s stall. Fixed in `scripts/voice_smoke.py`, which `make voice-smoke` shares.
+
+Sources: Qwen3-Omni https://huggingface.co/Qwen/Qwen3-Omni-30B-A3B-Instruct; MLX weights
+https://huggingface.co/mlx-community/Qwen3-Omni-30B-A3B-Instruct-4bit; MiniCPM-o 4.5 https://huggingface.co/openbmb/MiniCPM-o-4_5.
