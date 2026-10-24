@@ -38,7 +38,7 @@ scene labels                                               │
                                            (`omni.model`: Qwen3-Omni 30B-A3B, default | MiniCPM-o 4.5; in-process MLX, persona prefix cached)
 avatar playback  ◀─── WebRTC audio ────────────────        │
 lip-sync         ◀─── data channel (mouth tracks) ─  Phonemes from her own audio (CPU)
-avatar intents   ◀─── data channel (JSON) ─────────  Intents: BodyDirector (gaze, nods, placement; CPU)
+avatar intents   ◀─── data channel (JSON) ─────────  Intents: her tags (parsed out of her words) + BodyDirector (gaze, nods, placement; CPU)
 ```
 
 Orchestration: **Pipecat** (Python).

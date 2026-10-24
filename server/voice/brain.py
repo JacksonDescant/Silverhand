@@ -9,14 +9,20 @@ It keeps the M1 conversation design instead of Pipecat's own context:
 Each turn the model gets the conversation so far as text and their latest turn as audio (hearing.py keeps it), so
 it hears how they said it. The transcript only goes into history and the session log.
 
+Tags are parsed out of what she writes (server/brain/tags.py), so her voice gets clean speech. Body, emotion and
+sound tags go on as TagCueFrame, marked with where they fall in her speech, for the body (server/voice/body.py).
+Qwen's talker never reads them either (omni.Reading).
+
 Input: LLMContextFrame from the user aggregator (only the last user message is used), or GreetFrame when
 someone connects, so she speaks first like a person who notices you walk in.
-Output, minicpm: LLMFullResponseStartFrame, LLMTextFrame, LLMFullResponseEndFrame; MiniCPMSpeech voices the text.
-Output, qwen: the same brackets around TTSStartedFrame, TTSAudioRawFrame + TTSTextFrame (her voice and its words),
-her lips (mouth messages, as MiniCPMSpeech sends them), TTSStoppedFrame.
+Output, minicpm: LLMFullResponseStartFrame, LLMTextFrame (clean speech), TagCueFrame, LLMFullResponseEndFrame;
+MiniCPMSpeech voices the text and times the cues into her audio.
+Output, qwen: the same brackets and TagCueFrames around TTSStartedFrame, TTSAudioRawFrame + TTSTextFrame (her voice
+and its words), her lips (mouth messages, as MiniCPMSpeech sends them), TTSStoppedFrame; speech.SpokenCues times the
+cues into her audio.
 
 History records what she actually said:
-- A reply that finishes normally is committed whole.
+- A reply that finishes normally is committed raw, with tags, so the model keeps seeing its own markup.
 - If she's cut off, the committed text is the part that was spoken plus a dash. This comes from the
   assistant aggregator, via assistant_turn_stopped(), so she knows she was interrupted and where.
 - If she's cut off before saying anything, the user was only pausing mid-thought ("I'm thinking about getting
@@ -53,8 +59,12 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.utils.text.base_text_aggregator import AggregationType
 
+from loguru import logger
+
 from server.brain.prompt import NO_MEMORIES, ChangedContext, Conversation, describe_time, part_of_day
+from server.brain.tags import Dropped, Event, TagParser, Text, describe, parse_all
 from server.voice import mlx_thread, omni
+from server.voice.body import TagCueFrame
 from server.voice.hearing import Hearing
 from server.voice.session_log import SessionLog, Turn
 
@@ -88,7 +98,8 @@ class BrainProcessor(FrameProcessor):
         self._context = ChangedContext()
         self._keep_gpu_warm = keep_gpu_warm
         self._warmth: asyncio.Event | None = None
-        self._reply: list[str] = []
+        self._reply: list[str] = []  # what she wrote this reply, tags and all
+        self._reply_chars = 0  # clean speech so far in the current reply: where her tags fall
         self._pending = False  # a reply was generated but isn't in history yet
         self._spoken: str | None = None
         self._interrupted = False
@@ -126,7 +137,8 @@ class BrainProcessor(FrameProcessor):
             self._carry = self._pending_user
         else:
             if self._interrupted:
-                raw = f"{(self._spoken or raw).strip()}—"  # the dash tells her she was cut off here
+                said = (self._spoken or parse_all(raw)[0]).strip()
+                raw = f"{said}—"  # the dash tells her she was cut off here
             self._convo.commit(raw)
         self._pending, self._reply, self._spoken, self._interrupted, self._reply_audible = False, [], None, False, False
 
@@ -156,6 +168,19 @@ class BrainProcessor(FrameProcessor):
             if self._replying and not self._replying.bot_started:
                 self._replying.bot_started = time.time()
         await self.push_frame(frame, direction)
+
+    async def _push_events(self, events: list[Event], text: bool) -> None:
+        """Her tags as cues for the body, at the clean speech before them; and, with `text`, the clean speech for
+        MiniCPMSpeech (Qwen's words come with its voice instead)."""
+        for event in events:
+            if isinstance(event, Text):
+                self._reply_chars += len(event.text)
+                if text:
+                    await self.push_frame(LLMTextFrame(event.text))
+                continue
+            logger.debug(f"tag {describe(event)}")
+            if not isinstance(event, Dropped):
+                await self.push_frame(TagCueFrame(event=event, offset=self._reply_chars))
 
     async def _next_event(self, replies, lips):
         """The model's next event. Her lips are worked out off the event loop meanwhile; each section goes out as
@@ -205,6 +230,7 @@ class BrainProcessor(FrameProcessor):
         replies = self._omni.reply(messages, audio)
         voiced = isinstance(self._omni, omni.QwenOmni)
         lips = self._lips() if voiced and self._lips else None
+        parser, self._reply_chars = TagParser(), 0
         said = bytearray()  # her voice so far this reply, for her lips
         await self.push_frame(LLMFullResponseStartFrame())
         await self.start_ttfb_metrics()
@@ -215,9 +241,9 @@ class BrainProcessor(FrameProcessor):
                 if not self._reply:
                     turn.llm_first_token = time.time()
                     await self.stop_ttfb_metrics()
-                self._reply.append(event.text)
                 if isinstance(event, omni.Said):
-                    await self.push_frame(LLMTextFrame(event.text))
+                    self._reply.append(event.text)
+                    await self._push_events(parser.feed(event.text), text=not voiced)
                     continue
                 pcm = (np.clip(event.audio, -1, 1) * 32767).astype(np.int16).tobytes()
                 await self.push_frame(TTSAudioRawFrame(audio=pcm, sample_rate=omni.QWEN_RATE, num_channels=1))
@@ -227,6 +253,7 @@ class BrainProcessor(FrameProcessor):
                     said += pcm
                     lips.made(said)
                     await self._send_lips(lips)
+            await self._push_events(parser.flush(), text=not voiced)
             if lips:
                 for message in await lips.finish(said):
                     await self.push_frame(OutputTransportMessageUrgentFrame(message=message))

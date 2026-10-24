@@ -34,12 +34,14 @@ The brain's reply is streamed as plain speech with inline tags. The model learns
 | Input | Handling |
 |---|---|
 | A tag split across stream chunks | Buffered until it completes. |
-| An unknown bracket tag, e.g. `[smiles]` | Dropped and never spoken. The parser emits `Dropped(raw)` for logging. |
-| Stage directions in asterisks, e.g. `*laughs*`, `*sighs softly*` | Mapped to `Vocal` when the first word is a known sound; otherwise dropped. |
+| A stage direction in brackets or asterisks, e.g. `*laughs*`, `[light chuckle]`, `[shrugs]`, `*shakes her head*` | `Vocal` when one of its first three words is a known sound; else a `gesture` when its words name one of her gestures (`protocol/motions.yaml`, aliases included); else dropped and never spoken (`Dropped(raw)`, logged). Qwen3-Omni writes these about as often as the tags themselves (2026-10-23). |
+| A sound written as a tag, e.g. `<sigh>` | `Vocal`. |
 | Markdown bold markers `**` | Stripped. |
 | Closing tags such as `</emotion>`, and unknown `<key=value>` tags | Dropped. |
 | `<` or `[` that can't start a tag (e.g. `x < 5`), or one with no closer within 48 characters | Kept as literal text. |
-| Whitespace left where a tag was removed | Collapsed, so TTS never sees double spaces. |
+| Whitespace left where a tag was removed | Collapsed, so her voice never gets double spaces. |
+
+With `omni.model: qwen` the same parser also runs inside the model's own loop (`server/voice/omni.py` Reading), so its talker only ever reads her clean words.
 
 ## Dynamic context block
 

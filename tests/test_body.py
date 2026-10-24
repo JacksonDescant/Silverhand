@@ -362,3 +362,34 @@ def test_eye_contact_is_human_not_a_stare():
     assert 0.4 <= speaking <= 0.75, speaking
     assert lull <= 0.5, lull
     assert speaking < listening
+
+
+def test_qwens_cues_go_where_her_voice_reaches_their_word():
+    import asyncio
+
+    from pipecat.frames.frames import LLMFullResponseEndFrame, OutputTransportMessageFrame, TTSAudioRawFrame
+    from pipecat.processors.frame_processor import FrameDirection
+
+    from server.voice.speech import SpokenCues
+
+    cues = SpokenCues(sample_rate=1000, chars_per_second=10)  # a character every 100 samples
+    pushed = []
+
+    async def push(frame, direction=FrameDirection.DOWNSTREAM):
+        pushed.append(frame)
+
+    cues.push_frame = push
+
+    async def run():
+        down = FrameDirection.DOWNSTREAM
+        await cues.process_frame(SpeechCueFrame(message={"name": "shrug"}, offset=5), down)
+        await cues.process_frame(TTSAudioRawFrame(audio=bytes(2 * 300), sample_rate=1000, num_channels=1), down)
+        await cues.process_frame(SpeechCueFrame(message={"name": "late"}, offset=2), down)  # written after its audio
+        await cues.process_frame(SpeechCueFrame(message={"name": "end"}, offset=99), down)
+        await cues.process_frame(TTSAudioRawFrame(audio=bytes(2 * 300), sample_rate=1000, num_channels=1), down)
+        await cues.process_frame(LLMFullResponseEndFrame(), down)
+
+    asyncio.run(run())
+    shape = [f.message["name"] if isinstance(f, OutputTransportMessageFrame) else len(f.audio) // 2
+             for f in pushed if isinstance(f, (OutputTransportMessageFrame, TTSAudioRawFrame))]
+    assert shape == [300, "late", 200, "shrug", 100, "end"]

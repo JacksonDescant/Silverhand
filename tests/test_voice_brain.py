@@ -157,3 +157,28 @@ def test_cut_off_before_speaking_merges_the_users_two_halves():
         "i'm thinking about getting a cat. but my apartment is kind of small",
         "Cats don't need much room.",
     ]
+
+
+def test_her_tags_become_body_cues_where_they_fall_in_her_speech(monkeypatch):
+    from server.voice.body import TagCueFrame
+
+    raw = ["<emotion=wry> Fine. <gest", "ure=shrug> Whatever [smirks] you say."]
+    processor, pushed = respond(monkeypatch, FakeOmni([omni.Said(piece) for piece in raw]))
+    cues = [(type(f.event).__name__, f.offset) for f in pushed if isinstance(f, TagCueFrame)]
+    assert cues == [("Emotion", 0), ("Body", len("Fine. "))]  # the unknown [smirks] is dropped, not cued
+    assert "".join(f.text for f in pushed if isinstance(f, LLMTextFrame)) == "Fine. Whatever you say."
+    processor.assistant_turn_stopped("Fine. Whatever you say.", interrupted=False)
+    processor._commit_pending()
+    assert processor._convo.history[-1]["content"] == "".join(raw)  # she keeps seeing her own markup
+
+
+def test_with_qwen_her_tags_are_cued_but_her_words_come_with_her_voice(monkeypatch):
+    from server.voice.body import TagCueFrame
+
+    voice = np.full(2400, 0.5, np.float32)
+    events = [omni.Said("Fine. <gesture=shrug>"), omni.Voiced(voice, "Fine."), omni.Said(" Whatever."),
+              omni.Voiced(voice, "Whatever.")]
+    _, pushed = respond(monkeypatch, FakeOmniVoiced(events))
+    assert [f.offset for f in pushed if isinstance(f, TagCueFrame)] == [len("Fine. ")]
+    assert not [f for f in pushed if isinstance(f, LLMTextFrame)]  # MiniCPMSpeech isn't there to voice them
+    assert [f.text for f in pushed if isinstance(f, TTSTextFrame)] == ["Fine.", "Whatever."]

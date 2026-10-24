@@ -32,3 +32,25 @@ def test_prefix_kv_is_made_once_and_copied_into_each_turn():
 
 def test_system_end_is_where_the_first_turn_after_the_system_turn_starts():
     assert omni.system_end(mx.array([[5, 1, 1, 6, 5, 2, 6, 5]]), im_start=5) == 4
+
+
+class CharTokenizer:
+    """One token per character."""
+
+    def decode(self, ids, skip_special_tokens=True):
+        return "".join(chr(i) for i in ids)
+
+    def encode(self, text, add_special_tokens=False):
+        return [ord(c) for c in text]
+
+
+def test_qwens_talker_reads_her_words_without_her_tags():
+    reading = omni.Reading(CharTokenizer())
+    written = "<emotion=wry> Fine. <gesture=shrug> Whatever."
+    for i, c in enumerate(written):
+        reading.add(ord(c), final=False)
+    reading.add(omni.QWEN_EOS, final=True)
+    assert CharTokenizer().decode(reading.ids[:-1]) == "Fine. Whatever."
+    assert reading.ids[-1] == omni.QWEN_EOS  # then its end of turn, as Qwen's own path reads it
+    assert "".join(s.text for s in reading.take_raw()) == written  # the brain stage still gets her tags
+    assert reading.take_raw() == []

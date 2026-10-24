@@ -18,13 +18,14 @@ def test_html_comments_are_stripped_from_persona(tmp_path):
 
 def test_empty_persona_still_gets_standing_rules(tmp_path):
     prefix = load_stable_prefix(persona_file(tmp_path, "<!-- only a comment -->\n"))
-    assert prefix.startswith("# How you talk")
+    assert prefix.startswith("# How your words are used")
 
 
 def test_real_persona_loads():
     prefix = load_stable_prefix(repo_path(load_config()["persona"]["character_file"]))
-    assert "<!--" not in prefix and "You're speaking out loud" in prefix
-    assert "<gesture=" not in prefix and "[laugh]" not in prefix  # she speaks her own words: no markup
+    assert "<!--" not in prefix and "[laugh]" in prefix
+    assert "NAME is shrug, nod, shake_head, wave, or point. To wave or point at something" in prefix  # motions.yaml
+    assert "{" not in prefix and "You hear them directly" in prefix
 
 
 def test_system_prefix_is_byte_identical_across_turns(tmp_path):

@@ -8,7 +8,8 @@ this together).
 
 Pipeline:
     mic → hearing (keeps their audio; Parakeet transcribes) → user turn (Silero VAD + Smart Turn v3.2)
-        → brain (one model hears them, writes, and with qwen speaks) → body → [minicpm: its voice] → speaker
+        → brain (one model hears them, writes, and with qwen speaks) → body (tags → intents; director)
+        → her voice (minicpm: MiniCPMSpeech; qwen: SpokenCues times the cues into the voice it already made) → speaker
 
 The headset asks the runner for a session (POST /start {"transport": "livekit"}), gets back a LiveKit url and
 token, and joins the room the bot is in. Its data-channel messages (protocol/README.md) go to the body stage
@@ -51,7 +52,7 @@ from server.voice import minicpm, mlx_thread, mouth, omni
 from server.voice.body import BodyBridge
 from server.voice.brain import BrainProcessor, GreetFrame
 from server.voice.hearing import Hearing, load_parakeet, parakeet_ears
-from server.voice.speech import LipSections, MiniCPMSpeech
+from server.voice.speech import LipSections, MiniCPMSpeech, SpokenCues
 
 
 @lru_cache(maxsize=1)
@@ -102,7 +103,7 @@ class VoiceStages:
     user_agg: FrameProcessor
     brain: BrainProcessor
     body: BodyBridge
-    speech: MiniCPMSpeech | None  # None: the brain speaks for itself (qwen)
+    speech: MiniCPMSpeech | SpokenCues  # qwen speaks in the brain stage; this only times its body cues
     assistant_agg: FrameProcessor
 
     def pipeline(self, audio_in: FrameProcessor, audio_out: FrameProcessor) -> Pipeline:
@@ -158,7 +159,8 @@ def build_stages() -> VoiceStages:
                            keep_gpu_warm=cfg["voice"]["keep_gpu_warm"], body_context=world.context,
                            lips=(lambda: LipSections(load_lips(), lips["fps"], lips["lead"])) if load_lips() else None)
     body = BodyBridge(world=world, cfg=cfg["body"], log_path=brain.session.path.with_suffix(".body.jsonl"))
-    speech = speech_stage(lambda: brain.replying_to) if which == "minicpm" else None
+    speech = speech_stage(lambda: brain.replying_to) if which == "minicpm" else \
+        SpokenCues(chars_per_second=omni.CHARS_PER_FRAME / 0.08)  # a talker frame is 80 ms
     user_agg, assistant_agg = turn_aggregators(cfg)
     connect(brain, assistant_agg)
     return VoiceStages(hearing, user_agg, brain, body, speech, assistant_agg)

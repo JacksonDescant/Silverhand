@@ -77,6 +77,17 @@ def test_asterisk_stage_directions():
     assert events == [Vocal("sigh"), Dropped("*rolls eyes*")]
 
 
+def test_dressed_up_sounds_and_sounds_written_as_tags():
+    _, events = parse_all("[light chuckle] okay <sigh> fine")
+    assert events == [Vocal("chuckle"), Vocal("sigh")]
+
+
+def test_stage_directions_that_name_her_gestures_become_gestures():
+    _, events = parse_all("[shrugs] sure. *shakes her head* no. [nods slowly] yes. [crosses arms] hm. [settle_in] ok.")
+    assert events == [Body("gesture", "shrug"), Body("gesture", "shake_head"), Body("gesture", "nod"),
+                      Dropped("[crosses arms]"), Dropped("[settle_in]")]
+
+
 def test_markdown_bold_is_stripped():
     assert parse_all("That is **not** the point.")[0] == "That is not the point."
 

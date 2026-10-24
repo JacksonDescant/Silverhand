@@ -37,7 +37,8 @@ CHARS_PER_FRAME = 1.0
 
 @dataclass(frozen=True)
 class Said:
-    """Text she has written (minicpm: voiced afterwards by MiniCPMSpeech)."""
+    """Text she has written, tags and all (server/brain/tags.py). minicpm: voiced afterwards by MiniCPMSpeech;
+    qwen: already on its way to her voice, without the tags."""
 
     text: str
 
@@ -161,6 +162,48 @@ class Thinking:
 QWEN_EOS = 151645  # <|im_end|>, the thinker's end of turn
 
 
+class Reading:
+    """What Qwen's talker reads of her writing: the thinker's tokens with her tags taken out (the same TagParser the
+    brain stage uses), as token ids. Read aloud, "<gesture=shrug>" came out as words. Also keeps the raw text, tags
+    and all, for the brain stage, and her clean words, to tell which are in a stretch of audio."""
+
+    def __init__(self, tokenizer):
+        from server.brain.tags import TagParser
+
+        self._tokenizer, self._parser = tokenizer, TagParser()
+        self._written: list[int] = []
+        self._decoded = ""
+        self.raw: list[str] = []  # written since the brain stage last took it
+        self.clean = ""
+        self.ids: list[int] = []
+
+    def add(self, token: int, final: bool) -> None:
+        if token != QWEN_EOS:
+            self._written.append(token)
+        text = self._tokenizer.decode(self._written, skip_special_tokens=True)
+        if final or not text.endswith("\ufffd"):  # not half of a multi-byte character
+            piece, self._decoded = text[len(self._decoded):], text
+            if piece:
+                self.raw.append(piece)
+                self._read(self._parser.feed(piece))
+        if final:
+            self._read(self._parser.flush())
+            if token == QWEN_EOS:
+                self.ids.append(QWEN_EOS)  # the talker reads her end of turn, then tts_eos, as Qwen's own path does
+
+    def take_raw(self) -> list["Said"]:
+        raw, self.raw = self.raw, []
+        return [Said(piece) for piece in raw]
+
+    def _read(self, events) -> None:
+        from server.brain.tags import Text
+
+        for event in events:
+            if isinstance(event, Text):
+                self.clean += event.text
+                self.ids += self._tokenizer.encode(event.text, add_special_tokens=False)
+
+
 class QwenOmni:
     """Qwen3-Omni's thinker writes; its talker speaks the words as they come, reading one text token per 80 ms
     frame, and code2wav turns frames into audio: `code_first` for the first stretch, so she starts sooner, then
@@ -236,7 +279,9 @@ class QwenOmni:
             thinking.write()
         return self._text(thinking.written, QWEN_EOS)
 
-    def reply(self, messages: list[dict], audio: np.ndarray | None) -> Iterator[Voiced]:
+    def reply(self, messages: list[dict], audio: np.ndarray | None) -> Iterator[Said | Voiced]:
+        """Her raw text as she writes it (Said, for the brain stage's tags and history), and her voice with the words
+        in it (Voiced)."""
         from mlx_vlm.models import cache as kv_cache
 
         model, cfg = self._model, self._model.config
@@ -245,7 +290,21 @@ class QwenOmni:
         thinking = self._think(messages, audio)
         ids, cut, out, written, write, done = (thinking.ids, thinking.cut, thinking.out, thinking.written,
                                                thinking.write, thinking.done)
-        eos, prefill_ms = QWEN_EOS, thinking.prefill_ms
+        prefill_ms = thinking.prefill_ms
+        reading = Reading(self._processor.tokenizer)
+        reading.add(written[0], done())
+
+        def write_more() -> None:
+            write()
+            reading.add(written[-1], done())
+
+        while not reading.ids and not done():  # a reply can open with tags: the talker starts on her first word
+            write_more()
+        if not reading.ids:
+            yield from reading.take_raw()
+            self.stats = {"prompt_tokens": int(ids.shape[1]), "cached_tokens": cut, "prefill_ms": prefill_ms,
+                          "tokens": len(written), "frames": 0}
+            return
 
         # The talker's prompt: their last turn (audio as the thinker heard it, text as embeddings), then her
         # turn's opening tokens with the speaker and codec start, as Model._get_talker_assistant_parts.
@@ -263,7 +322,7 @@ class QwenOmni:
         specials = talker.text_projection(embed(mx.array([[cfg.tts_bos_token_id, cfg.tts_eos_token_id,
                                                            cfg.tts_pad_token_id]])))
         bos, tts_eos, pad = specials[:, 0:1], specials[:, 1:2], specials[:, 2:3]
-        opening = talker.text_projection(embed(mx.concatenate([ids[:, -3:], mx.array([[written[0]]])], axis=1)))
+        opening = talker.text_projection(embed(mx.concatenate([ids[:, -3:], mx.array([[reading.ids[0]]])], axis=1)))
         text_side = mx.concatenate([opening[:, :3], mx.broadcast_to(pad, (1, 4, pad.shape[-1])), bos,
                                     opening[:, 3:4]], axis=1)
         tc = cfg.talker_config
@@ -286,13 +345,13 @@ class QwenOmni:
         for step in range(4096):
             if int(token.item()) == tc.codec_eos_token_id:
                 break
-            # Frame `step` reads her next written token: written[1 + step], then tts_eos once she's done, then pad.
-            while not done() and len(written) < step + 2:
-                write()
-            k = 1 + step
-            if k < len(written):
-                trailing = talker.text_projection(embed(mx.array([[written[k]]])))
-            elif k == len(written) and done():
+            # Frame `step` reads her next word token: reading.ids[1 + step], then tts_eos once she's done, then pad.
+            while not done() and len(reading.ids) < step + 2:
+                write_more()
+            k, spoken = 1 + step, reading.ids
+            if k < len(spoken):
+                trailing = talker.text_projection(embed(mx.array([[spoken[k]]])))
+            elif k == len(spoken) and done():
                 trailing = tts_eos
             else:
                 trailing = none
@@ -306,12 +365,16 @@ class QwenOmni:
                 audio_out, decoded = self._decode(frames, decoded, len(frames))
                 window = min(2 * window, self._chunk)
                 first_audio = first_audio or time.perf_counter()
-                text = self._text(written, eos)
+                text = " ".join(reading.clean.split())
                 upto = text.rfind(" ", 0, round(len(frames) * CHARS_PER_FRAME) + 1)
                 upto = max(said, upto if upto > 0 else said)
+                yield from reading.take_raw()
                 yield Voiced(audio_out, text[said:upto])
                 said = upto
-        text = self._text(written, eos)
+        while not done():  # the talker finished before the thinker: the rest is history, not speech
+            write_more()
+        yield from reading.take_raw()
+        text = " ".join(reading.clean.split())
         if len(frames) > decoded:
             audio_out, decoded = self._decode(frames, decoded, len(frames))
             first_audio = first_audio or time.perf_counter()

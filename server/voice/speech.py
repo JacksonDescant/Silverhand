@@ -1,4 +1,5 @@
-"""Her voice: MiniCPM-o speaking Gemma's words (server/voice/minicpm.py), as a Pipecat TTS service.
+"""Her voice when `omni.model` is minicpm: MiniCPM-o speaking its own words (server/voice/minicpm.py), as a Pipecat
+TTS service. (Qwen speaks in the brain stage; SpokenCues, at the end, times its body cues.)
 
 A reply arrives in chunks (aggregation.py). Each chunk is voiced with two pieces of context, so her prosody
 follows the conversation rather than reading lines cold:
@@ -39,8 +40,9 @@ from pipecat.frames.frames import (
     LLMFullResponseStartFrame,
     OutputTransportMessageFrame,
     OutputTransportMessageUrgentFrame,
+    TTSAudioRawFrame,
 )
-from pipecat.processors.frame_processor import FrameDirection
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.settings import TTSSettings
 from pipecat.services.tts_service import TTSService
 from pipecat.transcriptions.language import Language
@@ -82,14 +84,15 @@ class CueTimer:
     """
 
     def __init__(self, start: int, length: int, cues: list[SpeechCueFrame], sample_rate: int = minicpm.SAMPLE_RATE):
-        def share(cue: SpeechCueFrame) -> float:
-            return min(max((cue.offset - start) / length, 0.0), 1.0) if length else 1.0
-
+        self._start, self._length = start, length
         self._rate = sample_rate
         # (share of the chunk, lead in samples, message), soonest first
-        self._waiting = sorted(((share(cue), round(cue.lead * sample_rate), cue.message) for cue in cues),
+        self._waiting = sorted(((self._share(cue), round(cue.lead * sample_rate), cue.message) for cue in cues),
                                key=lambda c: c[0])
         self._played = 0  # samples of the chunk's audio already placed
+
+    def _share(self, cue: SpeechCueFrame) -> float:
+        return min(max((cue.offset - self._start) / self._length, 0.0), 1.0) if self._length else 1.0
 
     def place(self, pcm: bytes, total: int) -> list[bytes | dict]:
         """The next 16-bit audio, split where cues fall in it, with their messages in between. `total` is the
@@ -117,6 +120,10 @@ class CueTimer:
             parts.append(pcm[cut * 2 :])
         self._played += samples
         return parts
+
+    def add(self, cue: SpeechCueFrame) -> None:
+        """A cue that arrived after the chunk started (Qwen writes ahead of its voice, so its cues come one by one)."""
+        self._waiting.append((self._share(cue), round(cue.lead * self._rate), cue.message))
 
     def rest(self) -> list[dict]:
         """Cues the audio didn't reach: those after her last word."""
@@ -317,6 +324,41 @@ class LipSections:
                                 section=self._count))
         self._count += 1
         return message
+
+
+class SpokenCues(FrameProcessor):
+    """Qwen's body cues, timed to its voice. Qwen speaks in the brain stage, so its SpeechCueFrames (from the body
+    stage) and its audio both pass here: each cue goes between her audio frames where her voice reaches its word,
+    with a gesture's lead as with MiniCPM (CueTimer). Where that is comes from the text: her replies came out at
+    ~1 character per 80 ms frame (omni.CHARS_PER_FRAME). Cues after her last word go out once her last audio has."""
+
+    WHOLE = 1_000_000  # a reply as one chunk "this many characters long", so a cue goes at offset x samples per char
+
+    def __init__(self, sample_rate: int = minicpm.SAMPLE_RATE, chars_per_second: float = 12.5, **kwargs):
+        super().__init__(**kwargs)
+        self._rate = sample_rate
+        self._total = round(self.WHOLE * sample_rate / chars_per_second)
+        self._timer = CueTimer(0, self.WHOLE, [], sample_rate)
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, SpeechCueFrame):
+            self._timer.add(frame)
+            return
+        if isinstance(frame, (LLMFullResponseStartFrame, InterruptionFrame)):
+            self._timer = CueTimer(0, self.WHOLE, [], self._rate)
+        if isinstance(frame, TTSAudioRawFrame) and direction == FrameDirection.DOWNSTREAM:
+            for part in self._timer.place(frame.audio, self._total):
+                if isinstance(part, dict):
+                    await self.push_frame(OutputTransportMessageFrame(message=part))
+                elif part:
+                    await self.push_frame(TTSAudioRawFrame(audio=part, sample_rate=frame.sample_rate,
+                                                           num_channels=frame.num_channels, context_id=frame.context_id))
+            return
+        if isinstance(frame, LLMFullResponseEndFrame):
+            for message in self._timer.rest():
+                await self.push_frame(OutputTransportMessageFrame(message=message))
+        await self.push_frame(frame, direction)
 
 
 async def _once(data: bytes) -> AsyncIterator[bytes]:

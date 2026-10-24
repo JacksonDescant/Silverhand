@@ -51,14 +51,47 @@ _SPACED_COLON = re.compile(r"\s*:\s*")
 _SPECIALS = "[<*"
 
 
+def _stem(word: str) -> str:
+    return word[:-1] if word.endswith("e") else word
+
+
+def _words(text: str) -> list[str]:
+    return [w.strip(".,!?\"'") for w in re.split(r"[\s_-]+", text.lower()) if w.strip(".,!?\"'")]
+
+
 def sound_from_words(words: str) -> str | None:
-    """'laughs softly' -> 'laugh', 'chuckling' -> 'chuckle'; None if the first word isn't a known sound."""
-    first = words.strip().split(" ")[0].lower().strip(".,!?") if words.strip() else ""
-    for sound in VOCAL_SOUNDS:
-        stem = sound[:-1] if sound.endswith("e") else sound
-        if first.startswith(stem):
-            return sound
+    """'laughs softly' -> 'laugh', 'chuckling' -> 'chuckle', 'light chuckle' -> 'chuckle'; None if none of its first
+    three words is a known sound. Qwen3-Omni dresses its sounds up ("[light chuckle]") where Gemma wrote "[chuckle]"."""
+    for word in _words(words)[:3]:
+        for sound in VOCAL_SOUNDS:
+            if word.startswith(_stem(sound)):
+                return sound
     return None
+
+
+def gesture_from_words(words: str) -> str | None:
+    """A stage direction that names one of her gestures (protocol/motions.yaml): 'shrugs' -> 'shrug', 'shakes her head'
+    -> 'shake_head', '*nods slowly*' -> 'nod'. Qwen3-Omni writes these instead of <gesture=…> about as often as not."""
+    from server.body.motions import motions
+
+    said = _words(words)
+    for motion in motions().values():
+        if not motion.prompt:
+            continue
+        for name in (motion.name, *motion.aliases):
+            parts = name.lower().split("_")
+            if all(any(word.startswith(_stem(part)) for word in said) for part in parts):
+                return motion.name
+    return None
+
+
+def _stage_direction(inner: str, raw: str) -> "Event":
+    """[laughs] / *shrugs*: a sound, else one of her gestures, else dropped."""
+    if sound := sound_from_words(inner):
+        return Vocal(sound)
+    if gesture := gesture_from_words(inner):
+        return Body("gesture", gesture)
+    return Dropped(raw)
 
 
 def _normalize_value(value: str) -> str:
@@ -116,8 +149,7 @@ class TagParser:
             end = buf.find("*", 1, MAX_TAG_LEN)
             inner = buf[1:end] if end != -1 else ""
             if end != -1 and inner.strip() and "\n" not in inner:
-                sound = sound_from_words(inner)
-                return end + 1, Vocal(sound) if sound else Dropped(buf[: end + 1])
+                return end + 1, _stage_direction(inner, buf[: end + 1])
             if end == -1 and not final and len(buf) < MAX_TAG_LEN and "\n" not in buf:
                 return None
             return 1, None  # a stray asterisk is never worth speaking
@@ -142,13 +174,14 @@ class TagParser:
             return 1, opener
 
         if opener == "[":
-            sound = sound_from_words(inner)
-            return end + 1, Vocal(sound) if sound else Dropped(raw)
+            return end + 1, _stage_direction(inner, raw)
 
         match = _ANGLE_TAG.fullmatch(raw)
         if not match:
             return 1, "<"
         closing, key, value = match.group(1), match.group(2).lower(), _normalize_value(match.group(3) or "")
+        if not closing and not value and key in VOCAL_SOUNDS:
+            return end + 1, Vocal(key)  # <sigh>: a sound written like a tag
         if closing or not value:
             return end + 1, Dropped(raw)
         if key in EMOTION_KEYS:
