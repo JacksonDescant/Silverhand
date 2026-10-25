@@ -17,6 +17,7 @@ Pinned to mlx-vlm 0.7.2 internals; re-check after upgrading:
   omni_utils.prepare_omni_inputs.
 """
 
+import re
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -33,6 +34,41 @@ QWEN_RATE = 24000  # code2wav output
 # Qwen's talker reads her text well ahead of saying it (one token per 80 ms frame, ~4 frames a word), so the
 # words in a stretch of audio are estimated from its length: her replies came out at ~1 character per frame.
 CHARS_PER_FRAME = 1.0
+LAST_WORD_TAIL = 0.15  # s of her voice kept after her last written word is heard (0.25 let a run-on "You" through)
+_CONTRACTIONS = [("n't", " not"), ("'re", " are"), ("'m", " am"), ("'ll", " will"), ("'ve", " have"), ("'d", " would"),
+                 ("'s", " is")]  # "you are" written is "you're" heard, and the other way round
+
+
+def _words(text: str) -> list[str]:
+    text = text.lower().replace("’", "'")
+    for short, long in _CONTRACTIONS:
+        text = text.replace(short, long)
+    return re.sub(r"[^a-z0-9 ]", " ", text).split()
+
+
+def last_word_end(written: str, heard: list[tuple[str, float]]) -> float | None:
+    """Where her last written word ends in her audio, if it has been heard there; else None. Parakeet's words are
+    aligned with hers, and the run that matches has to reach her last word, or her last word has to be close to the
+    word heard right after it."""
+    import difflib
+
+    mine, theirs = _words(written), [_words(word) for word, _ in heard]
+    flat, ends = [], []
+    for parts, (_, end) in zip(theirs, heard):
+        for part in parts:
+            flat.append(part)
+            ends.append(end)
+    blocks = [b for b in difflib.SequenceMatcher(None, mine, flat, autojunk=False).get_matching_blocks() if b.size]
+    if not mine or not blocks:
+        return None
+    last = blocks[-1]
+    if last.a + last.size == len(mine):
+        return ends[last.b + last.size - 1]
+    after = last.b + last.size  # all but her last word lined up: the next word heard is it, misheard ("You?" as "Yo")
+    if last.a + last.size == len(mine) - 1 and after < len(flat) and \
+            difflib.SequenceMatcher(None, mine[-1], flat[after]).ratio() >= 0.6:
+        return ends[after]
+    return None
 
 
 @dataclass(frozen=True)
@@ -87,7 +123,9 @@ def warm(adapter, stable_prefix: str) -> None:
     instead of ~0.7 s; warmed on text alone, still ~1.3-1.5 s."""
     noise = np.random.default_rng(0).normal(0, 0.003, minicpm.HEARING_RATE).astype(np.float32)
     replies = adapter.reply([{"role": "system", "content": stable_prefix}, {"role": "user", "content": ""}], noise)
-    next(replies, None)
+    for event in replies:  # qwen: through its first audio, so the talker and codec are warm too (its text comes first)
+        if isinstance(event, Voiced) or isinstance(adapter, MiniCPMThinker):
+            break
     replies.close()
 
 
@@ -204,6 +242,48 @@ class Reading:
                 self.ids += self._tokenizer.encode(event.text, add_special_tokens=False)
 
 
+@dataclass
+class VoiceSampling:
+    """How Qwen's talker picks each frame's first code. Qwen's reference (transformers' Qwen3OmniMoe generate, and the
+    model's generation_config.json): temperature 0.9, top-k 50, repetition penalty 1.05, and the last 1024 codes, its
+    special tokens, never sampled except end-of-speech. mlx-vlm samples with temperature 0.9 alone. That way her voice
+    sometimes ran on past her words, in Chinese or gibberish, in the headset (2026-10-25)."""
+
+    temperature: float = 0.9
+    top_k: int = 0
+    repetition_penalty: float = 1.0
+    suppressed: mx.array | None = None  # additive mask: -inf on codes never to sample
+
+    @classmethod
+    def reference(cls, model, model_dir=None) -> "VoiceSampling":
+        import json
+        from pathlib import Path
+
+        cfg = model.config.talker_config
+        vocab, eos = cfg.text_config.vocab_size, cfg.codec_eos_token_id
+        mask = np.zeros(vocab, np.float32)
+        mask[vocab - 1024 :] = -np.inf
+        mask[eos] = 0.0
+        path = Path(model_dir or "") / "generation_config.json"
+        generation = json.loads(path.read_text()) if model_dir and path.exists() else {}
+        return cls(temperature=generation.get("talker_temperature", 0.9), top_k=generation.get("talker_top_k", 50),
+                   repetition_penalty=generation.get("talker_repetition_penalty", 1.05), suppressed=mx.array(mask))
+
+    def sample(self, logits: mx.array, said: list[int]) -> mx.array:
+        logits = logits.astype(mx.float32)
+        if self.suppressed is not None:
+            logits = logits + self.suppressed
+        if self.repetition_penalty != 1.0 and said:
+            seen = mx.array(sorted(set(said)))
+            picked = logits[:, seen]
+            logits[:, seen] = mx.where(picked > 0, picked / self.repetition_penalty, picked * self.repetition_penalty)
+        logits = logits / self.temperature
+        if self.top_k:
+            kth = mx.sort(logits, axis=-1)[:, -self.top_k][:, None]
+            logits = mx.where(logits < kth, -mx.inf, logits)
+        return mx.random.categorical(logits)
+
+
 class QwenOmni:
     """Qwen3-Omni's thinker writes; its talker speaks the words as they come, reading one text token per 80 ms
     frame, and code2wav turns frames into audio: `code_first` for the first stretch, so she starts sooner, then
@@ -214,7 +294,7 @@ class QwenOmni:
     name = "Qwen3-Omni-30B-A3B"
 
     def __init__(self, model, processor, *, speaker: str, max_tokens: int, temperature: float, top_p: float,
-                 code_first: int, code_chunk: int, code_context: int):
+                 code_first: int, code_chunk: int, code_context: int, model_dir=None):
         from mlx_vlm.models import cache as kv_cache
 
         self._model, self._processor = model, processor
@@ -222,6 +302,11 @@ class QwenOmni:
         self._speaker = cfg.talker_config.speaker_id[speaker.lower()]
         self._max_tokens, self._temperature, self._top_p = max_tokens, temperature, top_p
         self._first, self._chunk, self._context = code_first, code_chunk, code_context
+        self.voice_sampling = VoiceSampling.reference(model, model_dir)
+        # Audio (float32, 16 kHz) -> [(word, end s)] (hearing.parakeet_words). Its voice sometimes runs on past her
+        # words (~1 reply in 10, sampled either way), so near the end of a reply it listens back for her last word and
+        # stops there: "…your mind? Mia Mia May one in" in the headset came out in Chinese or gibberish.
+        self.listen_back = None
         self._prefix = PrefixKV(lambda: kv_cache.make_prompt_cache(model.thinker.language_model))
         c2w = cfg.code2wav_config
         self._upsample = int(np.prod(c2w.upsampling_ratios) * np.prod(c2w.upsample_rates))  # samples per frame
@@ -335,13 +420,18 @@ class QwenOmni:
                                 past_key_values=talker_cache, use_cache=True)
         none = mx.zeros((1, 0, pad.shape[-1]), dtype=pad.dtype)
 
-        def next_code(logits) -> mx.array:
-            from mlx_vlm.models.qwen3_omni_moe.talker import top_p_sampling
+        voice = self.voice_sampling
+        said_codes: list[int] = []
 
-            return top_p_sampling(logits[:, -1, :], 1.0, 0.9)
+        def next_code(logits) -> mx.array:
+            token = voice.sample(logits[:, -1, :], said_codes)
+            said_codes.append(int(token.item()))
+            return token
 
         token, frames, decoded, said, window = next_code(logits), [], 0, 0, self._first
         first_audio = None
+        voiced: list[np.ndarray] = []  # her voice so far this reply
+        self._ended = False  # her last written word has been heard, and the voice stopped after it
         for step in range(4096):
             if int(token.item()) == tc.codec_eos_token_id:
                 break
@@ -366,24 +456,57 @@ class QwenOmni:
                 window = min(2 * window, self._chunk)
                 first_audio = first_audio or time.perf_counter()
                 text = " ".join(reading.clean.split())
+                if done() and k >= len(spoken) and (audio_out := self._until_last_word(text, voiced, audio_out)) is None:
+                    break  # her words are all out: what's left of this stretch was more than she wrote
                 upto = text.rfind(" ", 0, round(len(frames) * CHARS_PER_FRAME) + 1)
                 upto = max(said, upto if upto > 0 else said)
                 yield from reading.take_raw()
                 yield Voiced(audio_out, text[said:upto])
+                voiced.append(audio_out)
                 said = upto
+                if self._ended:
+                    break
         while not done():  # the talker finished before the thinker: the rest is history, not speech
             write_more()
         yield from reading.take_raw()
         text = " ".join(reading.clean.split())
-        if len(frames) > decoded:
+        if len(frames) > decoded and not self._ended:
             audio_out, decoded = self._decode(frames, decoded, len(frames))
             first_audio = first_audio or time.perf_counter()
-            yield Voiced(audio_out, text[said:])
+            audio_out = self._until_last_word(text, voiced, audio_out)
+            yield Voiced(audio_out if audio_out is not None else np.zeros(0, np.float32), text[said:])
         elif text[said:].strip():
             yield Voiced(np.zeros(0, np.float32), text[said:])
         self.stats = {"prompt_tokens": int(ids.shape[1]), "cached_tokens": cut, "prefill_ms": prefill_ms,
                       "first_audio_ms": round(((first_audio or start) - start) * 1000),
                       "tokens": len(written), "frames": len(frames)}
+
+    def _until_last_word(self, text: str, voiced: list[np.ndarray], audio: np.ndarray) -> np.ndarray | None:
+        """This stretch of her voice, cut LAST_WORD_TAIL after her last written word once that's heard in it (and the
+        reply then ends: self._ended). None: her words were all out before this stretch began. Unchanged while her
+        last word isn't heard yet, or with nothing to listen with."""
+        if self.listen_back is None:
+            return audio
+        import soxr
+
+        before = sum(len(a) for a in voiced)
+        expected = len(text) / CHARS_PER_FRAME * 0.08  # s she takes to say it, roughly
+        if (before + len(audio)) / QWEN_RATE < 0.6 * expected:
+            return audio  # nowhere near her last word yet: don't spend the listening
+        whole = np.concatenate([*voiced, audio])
+        end = last_word_end(text, self.listen_back(soxr.resample(whole, QWEN_RATE, 16000).astype(np.float32)))
+        if end is None:
+            return audio
+        stop = round((end + LAST_WORD_TAIL) * QWEN_RATE)
+        if stop >= len(whole):
+            return audio
+        self._ended = True
+        if stop <= before:
+            return None
+        cut = audio[: stop - before].copy()
+        fade = min(len(cut), QWEN_RATE // 50)  # 20 ms, so the cut doesn't click
+        cut[len(cut) - fade :] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        return cut
 
     def _decode(self, frames: list[mx.array], start: int, end: int) -> tuple[np.ndarray, int]:
         """Audio for frames[start:end], decoded with up to `code_context` frames before it."""
@@ -432,6 +555,12 @@ def load(which: str | None = None):
             return model, processor
 
         model, processor = mlx_thread.run_sync(load_qwen)
-        return QwenOmni(model, processor, speaker=q["speaker"], code_first=q["code_first"], code_chunk=q["code_chunk"],
-                        code_context=q["code_context"], **common)
+        adapter = QwenOmni(model, processor, speaker=q["speaker"], code_first=q["code_first"], code_chunk=q["code_chunk"],
+                        code_context=q["code_context"], model_dir=model_dir, **common)
+        parakeet = local_model_path(load_config()["senses"]["hearing"]["model"])
+        if parakeet.exists():
+            from server.voice.hearing import load_parakeet, parakeet_words
+
+            adapter.listen_back = parakeet_words(load_parakeet(parakeet))
+        return adapter
     raise ValueError(f"unknown omni model {which!r}: minicpm or qwen")

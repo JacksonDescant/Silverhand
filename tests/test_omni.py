@@ -54,3 +54,22 @@ def test_qwens_talker_reads_her_words_without_her_tags():
     assert reading.ids[-1] == omni.QWEN_EOS  # then its end of turn, as Qwen's own path reads it
     assert "".join(s.text for s in reading.take_raw()) == written  # the brain stage still gets her tags
     assert reading.take_raw() == []
+
+
+def test_her_last_written_word_is_found_in_what_her_voice_said():
+    heard = [("Is", 0.2), ("that", 0.4), ("what", 0.6), ("you", 0.7), ("mean?", 1.0), ("Mitten.", 1.5)]
+    assert omni.last_word_end("Nothing does. Is that what you mean?", heard) == 1.0  # "Mitten." is the run-on
+    contracted = [("don't", 0.3), ("pretend", 0.6), ("you're", 0.9), ("Erwind", 1.3)]
+    assert omni.last_word_end("Just don't pretend you are.", contracted) == 0.9
+    misheard = [("hanging", 0.5), ("out.", 0.8), ("Yo.", 1.1), ("I", 1.4), ("osumi.", 1.9)]
+    assert omni.last_word_end("Just hanging out. You?", misheard) == 1.1
+    assert omni.last_word_end("Just hanging out. You?", [("Just", 0.2), ("hanging", 0.5)]) is None  # not said yet
+
+
+def test_voice_sampling_never_picks_a_blocked_code_and_keeps_to_the_top_k():
+    import numpy as np
+
+    sampling = omni.VoiceSampling(top_k=2, repetition_penalty=1.05,
+                                  suppressed=mx.array(np.array([0, 0, 0, -np.inf], np.float32)))
+    picked = {int(sampling.sample(mx.array([[1.0, 5.0, 4.0, 9.0]]), [1]).item()) for _ in range(200)}
+    assert picked == {1, 2}

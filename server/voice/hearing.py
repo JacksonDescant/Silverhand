@@ -41,6 +41,26 @@ def parakeet_ears(model):
     return hear
 
 
+def parakeet_words(model):
+    """Audio (float32, 16 kHz) -> [(word, where it ends in seconds)]. Qwen's voice listens back with it (omni.py)."""
+    import mlx.core as mx
+    from parakeet_mlx.audio import get_logmel
+
+    def words(audio: np.ndarray) -> list[tuple[str, float]]:
+        result = model.generate(get_logmel(mx.array(audio), model.preprocessor_config))[0]
+        found: list[list] = []
+        for sentence in result.sentences:
+            for token in sentence.tokens:
+                if token.text.startswith(" ") or not found:
+                    found.append([token.text.strip(), token.end])
+                else:
+                    found[-1][0] += token.text
+                    found[-1][1] = token.end
+        return [(word, end) for word, end in found if word]
+
+    return words
+
+
 class Hearing(SegmentedSTTService):
     def __init__(self, *, ears, engine: str, **kwargs):
         """`ears`: audio (float32, 16 kHz) -> what they said (minicpm.Heard), called on the MLX thread."""
