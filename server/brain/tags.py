@@ -174,11 +174,14 @@ class TagParser:
             return 1, opener
 
         if opener == "[":
-            return end + 1, _stage_direction(inner, raw)
+            if (match := _ANGLE_TAG.fullmatch(f"<{inner}>")) and match.group(3):
+                opener, raw = "<", f"<{inner}>"  # [move=walk_to:table_2]: a tag in the wrong brackets
+            else:
+                return end + 1, _stage_direction(inner, raw)
 
         match = _ANGLE_TAG.fullmatch(raw)
         if not match:
-            return 1, "<"
+            return 1, opener
         closing, key, value = match.group(1), match.group(2).lower(), _normalize_value(match.group(3) or "")
         if not closing and not value and key in VOCAL_SOUNDS:
             return end + 1, Vocal(key)  # <sigh>: a sound written like a tag

@@ -92,6 +92,13 @@ and her head twitched with each small eye movement. Each was a few frames at a t
 *Lesson:* motion needs limits a body has (how fast a head turns, how far it reaches without turning round), not just
 smoothing, or rare edge cases come out as glitches.
 
+**"I'm coming," and she didn't (2026-10-25).** Asked to come over, then to sit on the couch, she said "Alright,
+alright. I'm coming" and "Okay, okay. I'm going" and stood still. Her new model writes her words and her body's tags
+in one stream, and once a few replies went untagged, it kept talking about moving without writing the move. A rule
+that her body does only what her tags say, with a plain example, brought the tags back on 85% of move requests.
+*Lesson:* a promise to act that isn't kept breaks presence more than no promise. When speech and action come from one
+model, saying and doing must be tied together explicitly, or the speech runs on alone.
+
 ## Visual fidelity
 
 **More detail doesn't buy presence on its own (2026-10-17).** On the Quest, her MetaHuman lost detail

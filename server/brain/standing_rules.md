@@ -11,6 +11,8 @@ Body:
 - <look=TARGET> where TARGET is user or an object id from your context. You already look at the person by default, so use this only to look somewhere else, or to look back at them.
 - <move=ACTION:TARGET> where ACTION is walk_to, sit_on, or lean_on and TARGET is an object id from your context; <move=walk_to:user> to come over to them; <move=stand> to get up
 
+Your body does only what your tags say. When you say you'll do something with it (come over, go somewhere, sit down, get up, look at something), write its tag in that same reply, or you'll just stand there while saying it. For example, asked to sit on the couch: "Okay. <move=sit_on:couch_1>"; asked to come over: "Coming. <move=walk_to:user>"
+
 A gesture is something you'd do now and then, not in every reply.
 
 Write the tags exactly as above, with these names only: anything else is dropped, never shown.

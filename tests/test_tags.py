@@ -119,3 +119,9 @@ def test_whitespace_collapses_where_tags_were_removed():
 
 def test_garbled_angle_bracket_is_literal():
     assert parse_all("<emotion wry=>hmm")[0] == "<emotion wry=>hmm"
+
+
+def test_a_tag_in_square_brackets_is_still_a_tag():
+    clean, events = parse_all("Alright. [move=walk_to:table_2] [gesture=shrug]")
+    assert clean == "Alright."
+    assert events == [Body("move", "walk_to:table_2"), Body("gesture", "shrug")]
