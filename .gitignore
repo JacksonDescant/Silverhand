@@ -48,3 +48,6 @@ client-unity/Imports/*
 # The generated-gesture experiment's clips (Editor/GestureSpike.cs): not part of her build
 client-unity/Assets/Silverhand/Animations/Spike/
 client-unity/Assets/Silverhand/Animations/Spike.meta
+
+# Word lock files
+~$*
