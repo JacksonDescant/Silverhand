@@ -59,6 +59,7 @@ namespace Silverhand.Editor
         readonly List<object> _results = new();
         readonly Queue<Intent> _plan = new();
         Intent _pending;
+        Dictionary<string, float> _pendingValues;
         double _sentAt, _nextAt;
         string _expected, _message = "Enter Play Mode and wait for the room's NavMesh.";
         string _anchor, _notes = "";
@@ -204,6 +205,7 @@ namespace Silverhand.Editor
         {
             if (!Ready || _pending != null) return;
             _pending = intent; _sentAt = EditorApplication.timeSinceStartup;
+            _pendingValues = Values();
             _standingFromSeat = intent.Action == IntentAction.Stand && _body.GetComponent<Animator>().GetBool("Sitting");
             _expected = intent.Target?.Anchor == "__missing_simulator_anchor__" ? IntentStatusStatus.Failed : IntentStatusStatus.Arrived;
             _message = "Running: " + intent.Action;
@@ -229,11 +231,21 @@ namespace Silverhand.Editor
             var ok = status == _expected && poseReady;
             if (ok) _passed++; else _failed++;
             var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            object seat = null;
+            if (_pending.Action == IntentAction.SitOn && _pending.Target?.Anchor != null &&
+                _room.Seats.TryGetValue(_pending.Target.Anchor, out var seats) && seats.Count > 0)
+            {
+                var nearest = seats.OrderBy(s => Vector3.Distance(s.position, _body.transform.position)).First();
+                seat = new { position = Position(nearest.position), forward = Position(nearest.rotation * Vector3.forward) };
+            }
             _results.Add(new { action = _pending.Action, target = _pending.Target, expected = _expected,
                 actual = status, passed = ok, reason, seconds = EditorApplication.timeSinceStartup - _sentAt,
+                values = _pendingValues, seat,
                 poseReady, animationTransition = animator.IsInTransition(0), animationNormalizedTime = state.normalizedTime,
                 animationClips = animator.GetCurrentAnimatorClipInfo(0).Select(c => new { name = c.clip.name, seconds = c.clip.length }).ToArray(),
-                root = _body.transform.position, hips = hips != null ? Position(hips.position) : null });
+                root = _body.transform.position, hips = hips != null ? Position(hips.position) : null,
+                leftFoot = BonePosition(animator, HumanBodyBones.LeftFoot), rightFoot = BonePosition(animator, HumanBodyBones.RightFoot),
+                leftToes = BonePosition(animator, HumanBodyBones.LeftToes), rightToes = BonePosition(animator, HumanBodyBones.RightToes) });
             _message = $"{_pending.Action}: {status}, pose ready={poseReady} ({reason}). Passed {_passed}, failed {_failed}.";
             Debug.Log("[Silverhand tuning] " + _message);
             _pending = null; _nextAt = EditorApplication.timeSinceStartup + 0.75;
@@ -253,8 +265,7 @@ namespace Silverhand.Editor
         void Export()
         {
             if (_body == null) return;
-            var settings = new SerializedObject(_body);
-            var values = Fields.ToDictionary(name => name, name => settings.FindProperty(name).floatValue);
+            var values = Values();
             var path = Path.GetFullPath(Path.Combine(Application.dataPath, "../../data/simulator-tuning",
                 DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff") + ".json"));
             Directory.CreateDirectory(Path.GetDirectoryName(path));
@@ -265,9 +276,22 @@ namespace Silverhand.Editor
             File.WriteAllText(path, json);
             Debug.Log("[Silverhand tuning] results: " + path);
             _message = "Exported: " + path;
+            Repaint();
         }
 
         static object Position(Vector3 p) => new { x = p.x, y = p.y, z = p.z };
+
+        Dictionary<string, float> Values()
+        {
+            var settings = new SerializedObject(_body);
+            return Fields.ToDictionary(name => name, name => settings.FindProperty(name).floatValue);
+        }
+
+        static object BonePosition(Animator animator, HumanBodyBones bone)
+        {
+            var transform = animator.GetBoneTransform(bone);
+            return transform != null ? Position(transform.position) : null;
+        }
 
         class VectorConverter : JsonConverter<Vector3>
         {

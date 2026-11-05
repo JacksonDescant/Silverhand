@@ -150,6 +150,7 @@ make up
 `make sim-check` checks client prerequisites, `make sim-setup` configures desktop OpenXR, and `make sim-open`
 opens the existing scene with a local JPG passthrough configuration for Play Mode. Live conversation uses
 the same local server (`make up`).
+Measured local voice-buffer, microphone and lip-sync trials are in [voice simulator testing](docs/voice-simulator-testing.md).
 
 | Command | What it does |
 |---|---|

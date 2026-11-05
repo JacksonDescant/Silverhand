@@ -1,5 +1,7 @@
 # Simulator motor tuning
 
+For measured speech-buffer trials, LiveKit checks and the user microphone test, see [voice simulator testing](voice-simulator-testing.md).
+
 Work on `DiwakarVersion/meta-xr-simulator`. These experiments are separate from the Quest baseline on `main`.
 Do not treat a simulator preference as a validated headset value.
 
@@ -28,6 +30,10 @@ premature completion and overlapping transitions.
 
 Reports are JSON files in `data/simulator-tuning/`, deliberately ignored by Git. They include exact trial values,
 action durations, root and hip positions, animation state/clip diagnostics, pass/fail results and your notes.
+Each action now captures its own parameter values at request time, so changing a slider before exporting cannot
+relabel earlier actions. Foot/toe bone positions and the nearest reported seat pose are included for successful
+seating diagnostics. These are joint measurements, not measured sole or cushion contact. The top-level `values`
+field still describes the values present at export time.
 Each action has a 40-second deadline; startup has a 90-second deadline. These deadlines detect failed runs and
 are not recommended behavior timings.
 
@@ -59,6 +65,26 @@ A useful first seating comparison is 0.25 / 0.30 / 0.35 m for feet-forward, with
 a proposed experiment, not a recommendation to ship any of those values. Keep the room, seat, avatar, camera
 position and animation controller constant. Inspect the seated pose after it settles, and compare at least one
 other seat height before deciding whether an offset is general enough to retain.
+
+## First measured offset comparison (2026-11-05)
+
+On Unity 6000.3.28f1 / OpenXR 1.19.0 / Meta Simulator 207.1, with JPG passthrough and macOS 27.2,
+the LivingRoom `couch_1` seat surface was reported at world Y = 0.4647 m. Approach stayed at 0.55 m.
+
+| Feet-forward | Motor checks | Hip joint forward of seat pose | Left/right toe bone world Y |
+|---|---|---|---|
+| 0.25 m | 5/5 | 0.158 m | 0.142 / 0.144 m |
+| 0.30 m (existing) | 5/5 | 0.208 m | 0.142 / 0.144 m |
+| 0.35 m | 5/5 | 0.258 m | 0.142 / 0.144 m |
+
+All three reached the expected animation states. Forward placement changed as expected, while vertical foot
+positions stayed effectively identical. Visual inspection at 0.25 and 0.35 m still showed apparent foot clearance
+above the floor. Changing this forward offset cannot resolve a vertical pose issue. Do not lower the whole body
+without checking cushion contact; seat-height-aware leg posing needs a separate investigation.
+
+Keep 0.30 m as the shared default for now. 0.25 m is a candidate for deeper cushion placement to inspect on other
+seats and on Quest, not a validated replacement. Only one seat height was tested. Approach and initial position
+also affect total sitting time, so the 5.64 s first run and 4.33 s later runs are not evidence of an offset speedup.
 
 ## How to interpret the checks
 

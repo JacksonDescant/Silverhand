@@ -14,7 +14,9 @@ The model is omni.model (qwen) unless MODEL=minicpm. Results are printed, her re
 data/voice-smoke/, and timings are logged to data/metrics/voice-smoke-<model>.jsonl.
 """
 
+import argparse
 import asyncio
+import json
 import re
 import statistics
 import time
@@ -37,7 +39,7 @@ from pipecat.pipeline.worker import PipelineParams, PipelineWorker
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.workers.runner import WorkerRunner
 
-from server.config import repo_path
+from server.config import load_config, repo_path
 from server.metrics.recorder import record
 from server.voice import minicpm, mlx_thread, omni
 from server.voice.session_log import metrics_name
@@ -194,33 +196,58 @@ async def run() -> tuple[list[dict], Path]:
     runner = WorkerRunner(handle_sigint=True)
     await runner.add_workers(worker)
     running = asyncio.create_task(runner.run())
-    await user.done.wait()
-    await worker.cancel()
-    await running
+    try:
+        await user.done.wait()
+        await worker.cancel()
+        await running
+    finally:
+        if not running.done():
+            await worker.cancel()
+            await running
+        await stages.brain.close_memory()
     for result, stats in zip(results, stages.brain.stats_log):
         result["stats"] = stats
     return results, stages.brain.session.path
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--code-first", type=int, help="Qwen initial audio frames for this trial only")
+    parser.add_argument("--memory-profile", default="voice-smoke-synthetic",
+                        help="Isolated profile for scripted facts; defaults to voice-smoke-synthetic")
+    parser.add_argument("--report", type=Path, help="Save trial settings and per-turn results as JSON")
+    parser.add_argument("--reply-dir", type=Path, default=OUT_DIR,
+                        help="Separate reply WAV directory so comparisons do not overwrite each other")
+    args = parser.parse_args()
+    if args.code_first is not None and args.code_first < 1:
+        parser.error("--code-first must be positive")
+    cfg = load_config()
+    cfg["memory"]["user_id"] = args.memory_profile
+    if args.code_first is not None:
+        cfg["omni"]["qwen"]["code_first"] = args.code_first
     results, session_path = asyncio.run(run())
+    args.reply_dir.mkdir(parents=True, exist_ok=True)
 
     hear = ears()["ears"]
     latencies, stalls, errors = [], [], []
+    report = []
     print()
     for i, r in enumerate(results):
         pcm = np.frombuffer(r["audio"], dtype=np.int16)
         if r["first_audio"] is None or not len(pcm):
             print(f"you › {r['user']}\n  (no reply)\n")
+            report.append({"input": r["user"], "replied": False})
             continue
         latency_ms = (r["first_audio"] - r["turn_start"]) * 1000
         latencies.append(latency_ms)
-        sf.write(OUT_DIR / f"reply-{i}.wav", pcm, r["rate"], subtype="PCM_16")
+        sf.write(args.reply_dir / f"reply-{i}.wav", pcm, r["rate"], subtype="PCM_16")
         pcm16k = soxr.resample(pcm.astype(np.float32) / 32768, r["rate"], IN_RATE)
         heard = mlx_thread.run_sync(hear, pcm16k.astype(np.float32)).text
         errors.append(wer(r["said"], heard))
         stalls += r["stalls"]
         stats = r.get("stats", {})
+        report.append({"input": r["user"], "replied": True, "voice_to_voice_ms": latency_ms,
+                       "stalls_ms": [s * 1000 for s in r["stalls"]], "word_error": errors[-1], "stats": stats})
         stalled = f"{len(r['stalls'])} stalls, longest {max(r['stalls']) * 1000:.0f} ms" if r["stalls"] else "no stalls"
         print(f"you › {r['user']}\nher › {heard}\n  voice-to-voice {latency_ms:.0f} ms · {stalled} · word error {errors[-1]:.0%} · "
               f"brain ttft {stats.get('llm_ttft_ms', 0):.0f} ms ({stats.get('cached_tokens', 0)}/{stats.get('prompt_tokens', 0)} cached)\n")
@@ -235,8 +262,16 @@ def main() -> None:
 
     print(f"memory ({omni.configured()}): peak {mx.get_peak_memory() / 2**30:.1f} GB MLX, "
           f"{psutil.Process().memory_info().rss / 2**30:.1f} GB RSS")
-    print(f"replies saved in {OUT_DIR}")
+    print(f"replies saved in {args.reply_dir}")
     print(f"session log: {session_path}")
+    if args.report:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        provenance = OUT_DIR / "input-provenance.txt"
+        args.report.write_text(json.dumps({"model": omni.configured(), "qwen": cfg["omni"]["qwen"],
+            "memory_profile": args.memory_profile, "session": str(session_path),
+            "reply_dir": str(args.reply_dir),
+            "input_provenance": provenance.read_text().strip() if provenance.exists() else "unspecified",
+            "results": report}, indent=2) + "\n")
 
 
 if __name__ == "__main__":
