@@ -53,6 +53,10 @@ quest-setup:  ## apply the Quest project settings to client-unity/ (close the Un
 	$(UNITY_BATCH) -executeMethod Silverhand.Editor.ProjectSetup.Configure
 
 .PHONY: sim-check sim-setup sim-open sim-baseline
+.PHONY: metal-check
+metal-check:  ## native Apple Metal queue/event diagnostic; run outside a restrictive sandbox
+	swift scripts/check_metal.swift
+
 sim-check:  ## check simulator prerequisites without loading AI models
 	UNITY="$(UNITY)" python3 scripts/check_simulator.py
 

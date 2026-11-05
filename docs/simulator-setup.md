@@ -9,10 +9,10 @@ for a visual check; live conversation still needs its models and LiveKit.
 1. Clone with Git LFS installed, or run `git lfs install --local` and `git lfs pull` after cloning. The committed
    avatar, textures and animation FBXs use LFS; a plain clone without it leaves tiny pointer files.
 2. Install [Unity Hub](https://unity.com/download), sign in and activate a free Personal license if eligible.
-   Install **6000.3.26f1 for Apple Silicon**, matching `client-unity/ProjectSettings/ProjectVersion.txt`.
+   Install **6000.3.28f1 for Apple Silicon**, matching `client-unity/ProjectSettings/ProjectVersion.txt`.
    Android Build Support is only needed later for a real Quest build.
 3. Download and install the standalone [Meta XR Simulator (Mac ARM)](https://developers.meta.com/vr/downloads/package/meta-xr-simulator-mac-arm/).
-   Use the standalone application with SDK 207; the old Homebrew guide describes an older distribution.
+   Use standalone **207.1** with SDK **207.0.1**; the old Homebrew guide describes an older distribution.
 4. Run `make sim-check`. For custom installations, set `UNITY` to the Unity executable and
    `META_XR_SIMULATOR_APP` to the simulator app directory. These are also accepted by the preflight:
 
@@ -63,6 +63,34 @@ avoid speaker feedback while testing on the Mac. Before the server is running, c
 expected; they do not establish whether XR initialized successfully.
 
 ## First validation pass
+
+### Version and GPU diagnostics (2026-11-05)
+
+This branch uses Unity 6000.3.28f1 (latest 6.3 LTS patch checked on this date), OpenXR 1.19.0,
+Meta XR Core/MRUK 207.0.1 and Meta XR Simulator 207.1. Unity 6000.6.8f1 is also installed on the
+development Mac; the project stays on the updated LTS line. See the official
+[Unity LTS release](https://unity.com/releases/editor/whats-new/6000.3.28f1) and
+[OpenXR changelog](https://docs.unity3d.com/Packages/com.unity.xr.openxr@1.19/changelog/CHANGELOG.html).
+
+The updated project imported and compiled successfully, but Play Mode still shut down XR after
+Meta reported `Passthrough is not initialized` followed by `xrEndFrame: XR_ERROR_RUNTIME_FAILURE`.
+No updated motor baseline completed. A running synthetic room process alone does not prove its passthrough
+images are ready.
+
+The same Mac (M5 Pro, macOS 27.0.1) independently failed Apple's native `makeSharedEvent()` call,
+even with Command Line Tools updated to 27.2. With MLX/MLX Metal 0.32.4, 156 server tests passed and
+six GPU tests failed with `Failed to create Metal shared event`. These are separate observations;
+the connection between the Metal failure and XR passthrough has not been established.
+
+Run `make metal-check` in a normal Terminal with Apple's Command Line Tools installed. It returns a
+nonzero status if a Metal device, command queue or shared event cannot be created. A restricted sandbox
+can also deny GPU access, so repeat outside it before concluding the OS has a problem. It deliberately
+does not gate `sim-check`, since a passing Metal check cannot establish XR readiness.
+
+Apple Software Update offers macOS 27.2 (26B123) on this machine. After saving work and installing/restarting,
+repeat `make metal-check`, `make test` and a fresh `make sim-baseline` with a synthetic room loaded.
+Do not consider the update a verified fix until those checks finish. If Metal passes but XR still fails,
+investigate Meta's synthetic environment/passthrough initialization separately.
 
 ### Meta editor asks for an Android SDK on macOS
 

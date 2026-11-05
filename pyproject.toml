@@ -4,7 +4,7 @@ version = "0.0.0"
 description = "Local embodied AR companion — Mac brain server"
 requires-python = "==3.12.*"
 dependencies = [
-    "mlx>=0.32.2",
+    "mlx>=0.32.4",
     "mlx-vlm>=0.7.2",      # serves Gemma (the brain); runs MiniCPM-o (hearing + voice)
     "mlx-audio>=0.5.5",    # StepAudio2 token2wav, MiniCPM-o's waveform decoder
     "parakeet-mlx>=0.5.3", # hearing: Parakeet-TDT v2, ~20 ms per utterance (senses.hearing.engine)
