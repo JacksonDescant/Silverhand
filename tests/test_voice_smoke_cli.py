@@ -16,7 +16,7 @@ def test_trial_settings_use_an_isolated_profile_and_are_saved(monkeypatch, tmp_p
     monkeypatch.setattr(voice_smoke.omni, "configured", lambda: "qwen")
     replies = tmp_path / "replies"
     monkeypatch.setattr("sys.argv", ["voice-smoke", "--code-first", "10", "--report", str(report),
-                                    "--reply-dir", str(replies)])
+                                    "--reply-dir", str(replies), "--seed", "123"])
 
     async def fake_run():
         assert cfg["memory"]["user_id"] == "voice-smoke-synthetic"
@@ -29,12 +29,14 @@ def test_trial_settings_use_an_isolated_profile_and_are_saved(monkeypatch, tmp_p
     assert saved["memory_profile"] == "voice-smoke-synthetic"
     assert saved["qwen"]["code_first"] == 10
     assert saved["reply_dir"] == str(replies)
+    assert saved["seed"] == 123
     assert load_config()["omni"]["qwen"]["code_first"] == 6
     assert load_config()["memory"]["user_id"] == "local-user"
 
 
-def test_invalid_initial_audio_size_is_rejected_before_model_loading(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["voice-smoke", "--code-first", "0"])
+@pytest.mark.parametrize("arguments", [["--code-first", "0"], ["--seed", "-1"], ["--seed", "4294967296"]])
+def test_invalid_trial_values_are_rejected_before_model_loading(monkeypatch, arguments):
+    monkeypatch.setattr("sys.argv", ["voice-smoke", *arguments])
     with pytest.raises(SystemExit) as error:
         voice_smoke.main()
     assert error.value.code == 2

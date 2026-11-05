@@ -16,7 +16,9 @@ data/voice-smoke/, and timings are logged to data/metrics/voice-smoke-<model>.js
 
 import argparse
 import asyncio
+import hashlib
 import json
+import random
 import re
 import statistics
 import time
@@ -216,15 +218,24 @@ def main() -> None:
     parser.add_argument("--memory-profile", default="voice-smoke-synthetic",
                         help="Isolated profile for scripted facts; defaults to voice-smoke-synthetic")
     parser.add_argument("--report", type=Path, help="Save trial settings and per-turn results as JSON")
+    parser.add_argument("--seed", type=int, help="Seed Python, NumPy and MLX for a repeatable trial")
     parser.add_argument("--reply-dir", type=Path, default=OUT_DIR,
                         help="Separate reply WAV directory so comparisons do not overwrite each other")
     args = parser.parse_args()
     if args.code_first is not None and args.code_first < 1:
         parser.error("--code-first must be positive")
+    if args.seed is not None and not 0 <= args.seed < 2**32:
+        parser.error("--seed must be between 0 and 4294967295")
     cfg = load_config()
     cfg["memory"]["user_id"] = args.memory_profile
     if args.code_first is not None:
         cfg["omni"]["qwen"]["code_first"] = args.code_first
+    if args.seed is not None:
+        import mlx.core as mx
+
+        random.seed(args.seed)
+        np.random.seed(args.seed)
+        mx.random.seed(args.seed)
     results, session_path = asyncio.run(run())
     args.reply_dir.mkdir(parents=True, exist_ok=True)
 
@@ -268,6 +279,9 @@ def main() -> None:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         provenance = OUT_DIR / "input-provenance.txt"
         args.report.write_text(json.dumps({"model": omni.configured(), "qwen": cfg["omni"]["qwen"],
+            "seed": args.seed,
+            "input_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                             for p in sorted(OUT_DIR.glob("user-*.wav"))},
             "memory_profile": args.memory_profile, "session": str(session_path),
             "reply_dir": str(args.reply_dir),
             "input_provenance": provenance.read_text().strip() if provenance.exists() else "unspecified",

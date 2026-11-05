@@ -231,6 +231,15 @@ namespace Silverhand.Editor
             var ok = status == _expected && poseReady;
             if (ok) _passed++; else _failed++;
             var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            var agent = _body.GetComponent<NavMeshAgent>();
+            var build = NavMesh.GetSettingsByID(agent.agentTypeID);
+            var floors = _room.Anchors.Where(a => a.Key.StartsWith("floor_")).Select(a => {
+                var t = a.Value.transform;
+                var normal = t.forward;
+                if (Vector3.Dot(normal, Vector3.up) < 0) normal = -normal;
+                return new { anchor = a.Key, position = Position(t.position), normal = Position(normal),
+                    rootDistance = Vector3.Dot(_body.transform.position - t.position, normal) };
+            }).ToArray();
             object seat = null;
             if (_pending.Action == IntentAction.SitOn && _pending.Target?.Anchor != null &&
                 _room.Seats.TryGetValue(_pending.Target.Anchor, out var seats) && seats.Count > 0)
@@ -241,6 +250,8 @@ namespace Silverhand.Editor
             _results.Add(new { action = _pending.Action, target = _pending.Target, expected = _expected,
                 actual = status, passed = ok, reason, seconds = EditorApplication.timeSinceStartup - _sentAt,
                 values = _pendingValues, seat,
+                floors, navigation = new { agentType = agent.agentTypeID, baseOffset = agent.baseOffset,
+                    overrideVoxelSize = build.overrideVoxelSize, voxelSize = build.voxelSize },
                 poseReady, animationTransition = animator.IsInTransition(0), animationNormalizedTime = state.normalizedTime,
                 animationClips = animator.GetCurrentAnimatorClipInfo(0).Select(c => new { name = c.clip.name, seconds = c.clip.length }).ToArray(),
                 root = _body.transform.position, hips = hips != null ? Position(hips.position) : null,

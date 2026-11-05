@@ -17,10 +17,36 @@ were generated independently, so wording, duration, model/cache state and run or
 The round-trip transcription comparison was about 3.2% word error in both runs. That metric includes the
 transcriber's own errors and is not a human speech-quality score. Peak MLX memory was about 23.3 GB.
 
-**Candidate:** repeat `code_first=10` with human speech and longer replies. It eliminated the observed startup
-gaps in this small sample. It is not a demonstrated universal latency improvement: larger initial chunks can
-delay the first sound, and the first default run included a much slower first reply. The committed default stays
-at 6 until repeated comparisons and listening support a change. No VAD, speech rate or lip lead was changed.
+The initial `code_first=10` result was promising, but follow-up testing below did not establish it as a clear
+replacement. The original 6-frame run also had Unity rendering, whereas the original 10-frame run had Unity
+closed. That load difference is a confound, alongside different generated replies and startup/cache state.
+
+## Follow-up: 12-frame candidate and consistent rendering conditions
+
+Thirty further synthetic turns tested 6, 10 and 12 frames in two conditions. All 30 received audio replies.
+Input WAV SHA-256 hashes matched across all six runs. Each trial used a new synthetic memory profile.
+
+| Condition | Initial frames | Median response | Slowest response | Gaps >50 ms | Largest gap |
+|---|---:|---:|---:|---:|---:|
+| Unity closed | 6 | 707 ms | 2387 ms | 0 | — |
+| Unity closed | 10 | 825 ms | 2424 ms | 0 | — |
+| Unity closed | 12 | 959 ms | 1701 ms | 0 | — |
+| Unity rendering GameRoom | 6 | 958 ms | 2701 ms | 5 | 305 ms |
+| Unity rendering GameRoom | 10 | 1166 ms | 1638 ms | 4 | 244 ms |
+| Unity rendering GameRoom | 12 | 1401 ms | 1897 ms | 4 | 426 ms |
+
+The XR condition kept the same avatar visible, headset pose and room throughout the three voice runs, with 72 fps
+selected and no live AI server/microphone session. It exercised the voice pipeline alongside rendering, not the
+network transport. Runtime logs continued to report about 72 fps. Python, NumPy and MLX used seed 20261105 for
+the headless runs and 20261106 for XR. Order was 12/6/10 headless and 6/10/12 in XR. Runs were not randomized;
+generated replies and durations differed. Seeds make a trial auditable, not identical across chunk settings.
+
+**Recommendation:** retain 6 as the default. It had the lowest median response in both conditions. 10 remains an
+optional smoothness candidate: under XR it reduced the gap count only from 5 to 4 and the largest gap from
+305 to 244 ms, while adding about 208 ms to median response. 12 offered no additional gap-count benefit over
+10, had the largest observed gap and the slowest median. Do not promote it based on these trials. None of these
+small samples establishes population-level latency or subjective speech quality. No VAD, speech rate, lip lead
+or committed buffer default changed.
 
 ## LiveKit and Unity checks
 
@@ -53,6 +79,10 @@ uv run python -m scripts.voice_smoke --code-first 6 \
 uv run python -m scripts.voice_smoke --code-first 10 \
   --reply-dir data/voice-smoke/first10 --report data/voice-smoke/first10.json
 ```
+
+Use `--seed 20261105` (or another unsigned 32-bit value) to record a repeatable seed. Reports include hashes of
+the input WAVs. Hold Unity state, room, headset pose and background workload consistent when comparing values;
+record these conditions separately because the script does not detect them automatically.
 
 These options affect only that process. JSON records parameters, input provenance, per-turn response/gap metrics
 and the test memory profile. Separate WAV directories preserve comparisons. Scripted smoke facts now use

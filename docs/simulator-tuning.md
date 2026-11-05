@@ -34,6 +34,8 @@ Each action now captures its own parameter values at request time, so changing a
 relabel earlier actions. Foot/toe bone positions and the nearest reported seat pose are included for successful
 seating diagnostics. These are joint measurements, not measured sole or cushion contact. The top-level `values`
 field still describes the values present at export time.
+Reports also include floor-anchor planes, the root's signed distance from each plane, and navigation agent/build
+settings. Use floor-relative distances when comparing rooms; world Y values alone can be misleading.
 Each action has a 40-second deadline; startup has a 90-second deadline. These deadlines detect failed runs and
 are not recommended behavior timings.
 
@@ -87,6 +89,31 @@ seats and on Quest, not a validated replacement. Only one seat height was tested
 also affect total sitting time, so the 5.64 s first run and 4.33 s later runs are not evidence of an offset speedup.
 
 ## How to interpret the checks
+
+### Follow-up in GameRoom and floor-relative measurements
+
+The 0.25 / 0.30 / 0.35 m sweep also passed 15/15 motor checks in GameRoom. A fresh LivingRoom baseline with the
+same floor diagnostics passed 5/5 after restoring the original environment. At the existing 0.30 m offset:
+
+| Measurement | LivingRoom | GameRoom |
+|---|---:|---:|
+| Reported floor world Y | 0.0000 m | 0.0835 m |
+| Seat pose above floor | 0.4647 m | 0.4099 m |
+| Root above floor plane | 0.0367 m | 0.0367 m |
+| Seated left/right toe joint above floor | 0.1418 / 0.1443 m | 0.1419 / 0.1444 m |
+| Hip joint above seat pose (world vertical) | 0.0784 m | 0.1332 m |
+
+GameRoom's seat is about 5.5 cm lower relative to its floor, while the seated joint heights above the floor stay
+effectively fixed. Changing the forward offset there again left toe height essentially unchanged. The agent's
+base offset was 0 and reported build voxel size was 0.1667 m with voxel override disabled; these settings are
+diagnostic observations, not tested replacement values or proof of a navigation bug.
+
+`HumanoidBody.SitDown` sets the root's X/Z from the seat but retains the approach's Y. The current animation thus
+does not fit its vertical position to different seat heights. Investigate seat-height-aware pelvis/leg posing
+before recommending a universal forward offset or lowering the whole avatar. These joint distances cannot
+establish exact sole or cushion contact. No placement, navigation or animation defaults changed in this follow-up.
+
+### Limits
 
 A pass establishes that a requested action completed and (for posture transitions) reached its animation state.
 It cannot establish naturalness, cushion contact or foot clearance by itself. Root/hip positions are diagnostic
