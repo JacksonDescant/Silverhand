@@ -49,6 +49,17 @@ namespace Silverhand.Net
         public event Action Connected;
         public event Action Disconnected;
         public event Action<object> MessageReceived;
+#if UNITY_EDITOR
+        // Local motor tests use the same subscribers as received network messages, without running an AI model.
+        public event Action<object> EditorMessageSent;
+        public bool HasEditorObservers => EditorMessageSent != null;
+        public void InjectEditorMessage(object message)
+        {
+            if (IsConnected)
+                throw new InvalidOperationException("Disconnect the AI server before running local body tests.");
+            MessageReceived?.Invoke(message);
+        }
+#endif
         /// <summary>Her voice started streaming into <see cref="Voice"/>.</summary>
         public event Action<AudioSource> VoiceStreamStarted;
 
@@ -117,6 +128,9 @@ namespace Silverhand.Net
         /// <summary>Send a client message (protocol/README.md). Poses go lossy; everything else reliable.</summary>
         public void Send(object message, bool reliable = true)
         {
+#if UNITY_EDITOR
+            EditorMessageSent?.Invoke(message);
+#endif
             if (!IsConnected)
                 return;
             _room.LocalParticipant.PublishData(Encoding.UTF8.GetBytes(Messages.Serialize(message)), reliable: reliable);

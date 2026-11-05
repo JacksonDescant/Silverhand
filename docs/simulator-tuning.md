@@ -1,0 +1,86 @@
+# Simulator motor tuning
+
+Work on `DiwakarVersion/meta-xr-simulator`. These experiments are separate from the Quest baseline on `main`.
+Do not treat a simulator preference as a validated headset value.
+
+## Run a repeatable baseline
+
+Use the existing scene with a furnished synthetic room and no AI server connection. In Unity choose
+**Silverhand > Simulator Tuning > Start Scene and Baseline**. With the Editor closed, `make sim-baseline` does
+the same thing. Supply `UNITY` and `ANDROID_SDK_ROOT` as described in `simulator-setup.md` for custom installations.
+
+The runner waits for room anchors and a NavMesh, then requests:
+
+1. Stand.
+2. Walk to a nearby reachable point on a complete path.
+3. Sit on a detected seat.
+4. Stand again.
+5. Attempt to sit on an unknown anchor; rejection is the expected result.
+
+Requests enter the existing message subscribers, and the runner observes the body's outgoing intent statuses.
+This exercises the actual motor and animation controller. It does not exercise network transport, speech, the
+model's choice of actions, or lip-sync. Local injection is excluded from player builds and refuses to run while
+the client is connected to a server.
+
+For sitting and standing from a seat, a successful status must also correspond to the expected settled base
+animation state. A result can therefore fail even when the client reports `arrived`: that distinction catches
+premature completion and overlapping transitions.
+
+Reports are JSON files in `data/simulator-tuning/`, deliberately ignored by Git. They include exact trial values,
+action durations, root and hip positions, animation state/clip diagnostics, pass/fail results and your notes.
+Each action has a 40-second deadline; startup has a 90-second deadline. These deadlines detect failed runs and
+are not recommended behavior timings.
+
+## Compare values without changing the shared defaults
+
+Open **Silverhand > Simulator Tuning > Open Panel** during Play Mode. Adjust one value at a time, repeat an
+action or the baseline, write visual observations, then export. Live fields modify the scene instance during
+Play Mode. Stopping Play Mode restores the scene's saved values; do not save trial values into the scene or prefab
+until a result has been reviewed. The panel disables value editing while an action is running.
+
+Begin with these existing values, rather than assuming they need changing:
+
+| Parameter | Current scene value | What to inspect |
+|---|---:|---|
+| `seatedFeetForward` | 0.30 m | Hips over the cushion, feet in front of the seat, no floating or clipping |
+| `seatApproach` | 0.55 m | Reachable approach, room to turn, smooth move into the seat |
+| `walkClipSpeed` | about 1.436 m/s | Foot sliding while the NavMesh moves her; depends on avatar scale |
+| `faceUserBeyondDegrees` | 55° | Body turns without chasing every small head movement |
+| `quietArms` | 0.90 | Relaxed listening pose without frozen arms |
+| `talkingArms` | 0.80 | Rest between speech gestures |
+| `gesturingArms` | 0.35 | Gesture size and readability |
+| `relaxedFingers` | 0.75 | No splayed or overextended resting fingers |
+| `talkHangover` | 1.20 s | Transition to listening after real voice playback |
+
+Speech-driven arm settings and `talkHangover` need live voice before they can be judged. The panel's wave and
+interruption buttons only check the explicit gesture path. They are not a voice interruption latency test.
+
+A useful first seating comparison is 0.25 / 0.30 / 0.35 m for feet-forward, with approach fixed at 0.55 m. This is
+a proposed experiment, not a recommendation to ship any of those values. Keep the room, seat, avatar, camera
+position and animation controller constant. Inspect the seated pose after it settles, and compare at least one
+other seat height before deciding whether an offset is general enough to retain.
+
+## How to interpret the checks
+
+A pass establishes that a requested action completed and (for posture transitions) reached its animation state.
+It cannot establish naturalness, cushion contact or foot clearance by itself. Root/hip positions are diagnostic
+measurements, not an anatomical contact test. Review simulator visuals, then re-test selected values on Jackson's
+Quest before proposing a merge.
+
+## Measured animation timing issue (2026-11-05)
+
+The first status-only run passed all five requests, but adding pose-state checks exposed two false completions.
+The stand-to-sit clip is about 2.23 s and the sit-to-stand clip about 2.27 s. The motor previously reported success
+after root slides of 1.2 s and 1.3 s, respectively, before the relevant base animation settled.
+
+The motor now retains its busy state until `Sitting` or `Locomotion` is reached without an active transition.
+An eight-second safety deadline reports an animation failure if that state never arrives. This deadline is not
+an animation speed setting. With the same room and placement values, the pose-aware five-action baseline changed
+from 3 passes / 2 failures to 5 passes / 0 failures. The walk still took about 0.99 s; sit completion changed from
+about 4.25 to 5.64 s including approach, and standing from the seat from about 1.29 to 2.26 s. Those longer completion
+times reflect the actual animation finishing rather than a deliberately slower clip.
+
+**Stop Play Mode before editing C# scripts.** During development on this Mac, a script assembly reload while XR
+was active caused a native crash in Meta's `OVRPlugin.dylib` OpenXR event handler. A fresh Editor run works. This
+is an observed limitation of the current simulator/SDK setup; do not treat successful motor checks as a
+crash-free-session result. Crash dump files are excluded from Git.

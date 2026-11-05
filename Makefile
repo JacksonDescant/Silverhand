@@ -52,7 +52,7 @@ csharp:  ## regenerate the Unity client's protocol classes (server/protocol/mess
 quest-setup:  ## apply the Quest project settings to client-unity/ (close the Unity Editor first)
 	$(UNITY_BATCH) -executeMethod Silverhand.Editor.ProjectSetup.Configure
 
-.PHONY: sim-check sim-setup sim-open
+.PHONY: sim-check sim-setup sim-open sim-baseline
 sim-check:  ## check simulator prerequisites without loading AI models
 	UNITY="$(UNITY)" python3 scripts/check_simulator.py
 
@@ -61,6 +61,9 @@ sim-setup:  ## enable desktop OpenXR for Meta XR Simulator (close the Editor fir
 
 sim-open:  ## open the existing scene in the macOS Editor; see docs/simulator-setup.md
 	"$(UNITY)" -buildTarget StandaloneOSX -projectPath client-unity -executeMethod Silverhand.Editor.ProjectSetup.OpenSimulatorScene
+
+sim-baseline:  ## open Main, enter Play Mode and export model-free motor checks (close the Editor first)
+	"$(UNITY)" -buildTarget StandaloneOSX -projectPath client-unity -executeMethod Silverhand.Editor.SimulatorTuning.StartBaseline
 
 quest-scene:  ## (re)build the main scene and run Meta's setup fixes, with this Mac's LAN IP baked in (close the Editor first)
 	SILVERHAND_SERVER=$(LAN_IP) $(UNITY_BATCH) -executeMethod Silverhand.Editor.SceneBuilder.Create

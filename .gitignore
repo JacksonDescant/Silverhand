@@ -42,6 +42,7 @@ client-unity/Assets/Plugins/Editor/JetBrains*
 client-unity/*.slnx
 client-unity/.vscode/
 client-unity/.utmp/
+client-unity/mono_crash.*
 # Raw downloads for `make quest-animations` (docs/animations.md); the imported copies under Assets/ are committed
 client-unity/Imports/*
 !client-unity/Imports/README.md

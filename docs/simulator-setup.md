@@ -93,3 +93,7 @@ alignment and the headset's audio behavior still require device testing.
 Sources: [Meta simulator setup](https://developers.meta.com/horizon/documentation/unity/unity-simulate-xrsim/),
 [standalone Mac download](https://developers.meta.com/vr/downloads/package/meta-xr-simulator-mac-arm/),
 [Meta's older macOS OpenXR guide](https://github.com/Oculus-VR/homebrew-repo/blob/main/meta-xr-simulator.md).
+
+For repeatable action tests and Play Mode value comparisons without loading AI models, see
+[Simulator motor tuning](simulator-tuning.md). Stop Play Mode before editing C# scripts; a native Meta OpenXR
+crash was observed during script assembly reload while the simulator was active.

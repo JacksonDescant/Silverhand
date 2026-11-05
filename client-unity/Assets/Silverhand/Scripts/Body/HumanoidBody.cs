@@ -89,6 +89,7 @@ namespace Silverhand.Body
         Intent _locomotion;
         Coroutine _routine;
         bool _busy;  // in a scripted move (sitting down, standing up, turning)
+        string _poseFailure;
         string _posture = BodyStatePosture.Standing;
         string _anchor;
         Vector3 _standSpot;  // where she stands up to from a seat or a lean
@@ -328,6 +329,7 @@ namespace Silverhand.Body
 
         IEnumerator Locomote(Intent intent)
         {
+            _poseFailure = null;
             Status(intent, IntentStatusStatus.Started);
             var target = intent.Target;
             var speed = Speeds.GetValueOrDefault(intent.Speed, 1.0f);
@@ -395,6 +397,7 @@ namespace Silverhand.Body
                         _agent.ResetPath();
                     break;
             }
+            failure ??= _poseFailure;
             Status(intent, failure == null ? IntentStatusStatus.Arrived : IntentStatusStatus.Failed, failure ?? "");
             if (failure != null)
                 Debug.Log($"[Silverhand] {intent.Action} failed: {failure}");
@@ -463,6 +466,7 @@ namespace Silverhand.Body
             var from = transform.position;
             var to = new Vector3(seat.x, from.y, seat.z) + facing * seatedFeetForward;
             yield return Slide(from, to, 1.2f);
+            yield return WaitForBasePose("Sitting");
             SetPosture(BodyStatePosture.Sitting, anchor);
             _busy = false;
         }
@@ -474,6 +478,7 @@ namespace Silverhand.Body
                 _busy = true;
                 _anim.SetBool(SittingId, false);
                 yield return Slide(transform.position, _standSpot, 1.3f);
+                yield return WaitForBasePose("Locomotion");
                 EnableAgentAt(_standSpot);
                 SetPosture(BodyStatePosture.Standing, null);
                 _busy = false;
@@ -494,6 +499,22 @@ namespace Silverhand.Body
                 yield return null;
             }
             transform.position = to;
+        }
+
+        IEnumerator WaitForBasePose(string state)
+        {
+            // Root placement can finish before the clip does. Keep the motor busy until the actual pose settles,
+            // so a following command cannot stand her up in the middle of sitting down (or restore standing mocap early).
+            var deadline = Time.time + 8f;
+            while (_anim.IsInTransition(0) || !_anim.GetCurrentAnimatorStateInfo(0).IsName(state))
+            {
+                if (Time.time >= deadline)
+                {
+                    _poseFailure = $"animation did not reach {state}";
+                    yield break;
+                }
+                yield return null;
+            }
         }
 
         void EnableAgentAt(Vector3 position)
@@ -600,7 +621,11 @@ namespace Silverhand.Body
                 Debug.Log($"[Silverhand] transport: her voice heard {(Time.realtimeSinceStartup - _speakingSince) * 1000f:F0} ms after speaking_state started");
                 _speakingSince = -1f;
             }
-            if (connection.IsConnected && Time.time >= _nextState)
+            var reportState = connection.IsConnected;
+#if UNITY_EDITOR
+            reportState |= connection.HasEditorObservers;
+#endif
+            if (reportState && Time.time >= _nextState)
                 SendState();
         }
 
