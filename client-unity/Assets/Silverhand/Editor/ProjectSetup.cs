@@ -28,9 +28,23 @@ namespace Silverhand.Editor
         {
             Step("Android player settings", Android);
             Step("URP for Quest", RenderPipeline);
-            Step("OpenXR for Android", XR);
+            Step("OpenXR for Android", () => XR(BuildTargetGroup.Android));
             AssetDatabase.SaveAssets();
             Debug.Log("[Silverhand] project configured for Quest");
+        }
+
+        [MenuItem("Silverhand/Configure Project for Meta XR Simulator")]
+        public static void ConfigureSimulator()
+        {
+            if (!EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Standalone, BuildTarget.StandaloneOSX))
+                throw new InvalidOperationException("Could not switch to macOS. Install the macOS Editor support first.");
+            // The simulator uses desktop OpenXR; Android settings alone never initialize XR in Mac Play Mode.
+            XR(BuildTargetGroup.Standalone);
+            PlayerSettings.insecureHttpOption = InsecureHttpOption.AlwaysAllowed;
+            PlayerSettings.runInBackground = true;
+            AssetDatabase.SaveAssets();
+            Debug.Log("[Silverhand] macOS OpenXR configured. Select Meta XR Simulator as the Play Mode runtime, " +
+                      "load a synthetic room, open Main.unity and press Play (docs/simulator-setup.md).");
         }
 
         static void Step(string name, Action action)
@@ -94,7 +108,7 @@ namespace Silverhand.Editor
             QualitySettings.SetQualityLevel(current, false);
         }
 
-        static void XR()
+        static void XR(BuildTargetGroup target)
         {
             if (!EditorBuildSettings.TryGetConfigObject(XRGeneralSettings.k_SettingsKey,
                     out XRGeneralSettingsPerBuildTarget perTarget) || perTarget == null)
@@ -104,17 +118,18 @@ namespace Silverhand.Editor
                 AssetDatabase.CreateAsset(perTarget, $"{XRDir}/XRGeneralSettingsPerBuildTarget.asset");
                 EditorBuildSettings.AddConfigObject(XRGeneralSettings.k_SettingsKey, perTarget, true);
             }
-            if (!perTarget.HasSettingsForBuildTarget(BuildTargetGroup.Android))
-                perTarget.CreateDefaultSettingsForBuildTarget(BuildTargetGroup.Android);
-            if (!perTarget.HasManagerSettingsForBuildTarget(BuildTargetGroup.Android))
-                perTarget.CreateDefaultManagerSettingsForBuildTarget(BuildTargetGroup.Android);
-            var settings = perTarget.SettingsForBuildTarget(BuildTargetGroup.Android);
+            if (!perTarget.HasSettingsForBuildTarget(target))
+                perTarget.CreateDefaultSettingsForBuildTarget(target);
+            if (!perTarget.HasManagerSettingsForBuildTarget(target))
+                perTarget.CreateDefaultManagerSettingsForBuildTarget(target);
+            var settings = perTarget.SettingsForBuildTarget(target);
             settings.InitManagerOnStart = true;
-            XRPackageMetadataStore.AssignLoader(settings.Manager, "UnityEngine.XR.OpenXR.OpenXRLoader", BuildTargetGroup.Android);
+            if (!XRPackageMetadataStore.AssignLoader(settings.Manager, "UnityEngine.XR.OpenXR.OpenXRLoader", target))
+                throw new InvalidOperationException($"Could not assign OpenXR loader for {target}");
             EditorUtility.SetDirty(settings);
 
-            UnityEditor.XR.OpenXR.Features.FeatureHelpers.RefreshFeatures(BuildTargetGroup.Android);
-            var openxr = OpenXRSettings.GetSettingsForBuildTargetGroup(BuildTargetGroup.Android);
+            UnityEditor.XR.OpenXR.Features.FeatureHelpers.RefreshFeatures(target);
+            var openxr = OpenXRSettings.GetSettingsForBuildTargetGroup(target);
             openxr.renderMode = OpenXRSettings.RenderMode.SinglePassInstanced;  // Multiview on Quest
             // Unity's Meta Quest Support, Meta's own Meta XR feature, and Touch controllers.
             string[] wanted = { "MetaQuestFeature", "MetaXRFeature", "OculusTouchControllerProfile" };

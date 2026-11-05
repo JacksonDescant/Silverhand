@@ -85,14 +85,32 @@ namespace Silverhand.Net
 
         IEnumerator Start()
         {
+#if UNITY_EDITOR
+            // Editor and brain share a Mac. Preserve the saved LAN address for the Quest build.
+            serverHost = "127.0.0.1";
+            Application.runInBackground = true;
+#endif
             LoadOverride();
             yield return RequestMicrophone();
             while (true)
             {
-                while (!Application.isFocused || Time.realtimeSinceStartup - _focusedSince < settleSeconds)
+                while (!ReadyForSession)
                     yield return null;
                 yield return Session();
                 yield return new WaitForSeconds(retrySeconds);
+            }
+        }
+
+        bool ReadyForSession
+        {
+            get
+            {
+#if UNITY_EDITOR
+                // XR Simulator owns focus while the user moves the simulated head/controllers.
+                return true;
+#else
+                return Application.isFocused && Time.realtimeSinceStartup - _focusedSince >= settleSeconds;
+#endif
             }
         }
 
@@ -131,6 +149,12 @@ namespace Silverhand.Net
                 while (!Permission.HasUserAuthorizedPermission(Permission.Microphone))
                     yield return new WaitForSeconds(0.5f);
             }
+#endif
+#if UNITY_EDITOR_OSX
+            if (!Application.HasUserAuthorization(UserAuthorization.Microphone))
+                yield return Application.RequestUserAuthorization(UserAuthorization.Microphone);
+            if (!Application.HasUserAuthorization(UserAuthorization.Microphone))
+                Debug.LogWarning("[Silverhand] microphone denied. Allow Unity in macOS System Settings > Privacy & Security > Microphone.");
 #endif
             yield break;
         }
@@ -267,7 +291,7 @@ namespace Silverhand.Net
         /// </summary>
         void WatchMicrophone()
         {
-            if (_mic == null || !_connected || !Application.isFocused)
+            if (_mic == null || !_connected || !ReadyForSession)
             {
                 _micMovedAt = Time.unscaledTime;
                 return;

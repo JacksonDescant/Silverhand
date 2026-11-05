@@ -7,7 +7,7 @@ export UV_PYTHON_INSTALL_DIR := $(CURDIR)/.uv/python
 # This Mac's address on the LAN (the default route's interface): what the headset dials. Same as server/voice/bot.py.
 # The Unity editor the client project was made with (client-unity/ProjectSettings/ProjectVersion.txt).
 UNITY_VERSION = $(shell sed -n 's/^m_EditorVersion: //p' client-unity/ProjectSettings/ProjectVersion.txt 2>/dev/null)
-UNITY = /Applications/Unity/Hub/Editor/$(UNITY_VERSION)/Unity.app/Contents/MacOS/Unity
+UNITY ?= /Applications/Unity/Hub/Editor/$(UNITY_VERSION)/Unity.app/Contents/MacOS/Unity
 UNITY_BATCH = $(UNITY) -batchmode -nographics -projectPath client-unity -quit -logFile -
 QUEST_APP = com.silverhand.companion
 LAN_IP = $(shell python3 -c 'import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1)); print(s.getsockname()[0])')
@@ -51,6 +51,16 @@ csharp:  ## regenerate the Unity client's protocol classes (server/protocol/mess
 
 quest-setup:  ## apply the Quest project settings to client-unity/ (close the Unity Editor first)
 	$(UNITY_BATCH) -executeMethod Silverhand.Editor.ProjectSetup.Configure
+
+.PHONY: sim-check sim-setup sim-open
+sim-check:  ## check simulator prerequisites without loading AI models
+	UNITY="$(UNITY)" python3 scripts/check_simulator.py
+
+sim-setup:  ## enable desktop OpenXR for Meta XR Simulator (close the Editor first)
+	"$(UNITY)" -batchmode -nographics -buildTarget StandaloneOSX -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.ProjectSetup.ConfigureSimulator
+
+sim-open:  ## open the existing scene in the macOS Editor; see docs/simulator-setup.md
+	"$(UNITY)" -buildTarget StandaloneOSX -projectPath client-unity -scene Assets/Silverhand/Scenes/Main.unity
 
 quest-scene:  ## (re)build the main scene and run Meta's setup fixes, with this Mac's LAN IP baked in (close the Editor first)
 	SILVERHAND_SERVER=$(LAN_IP) $(UNITY_BATCH) -executeMethod Silverhand.Editor.SceneBuilder.Create

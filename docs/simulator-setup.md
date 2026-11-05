@@ -1,0 +1,79 @@
+# Develop without a headset (Apple Silicon Mac)
+
+Use Meta XR Simulator with the existing Unity scene. No Quest, USB debugging, Android build, or avatar re-export
+is needed. This runs the real client against simulated tracking and room data. The local Python brain is optional
+for a visual check; live conversation still needs its models and LiveKit.
+
+## Install once
+
+1. Clone with Git LFS installed, or run `git lfs install --local` and `git lfs pull` after cloning. The committed
+   avatar, textures and animation FBXs use LFS; a plain clone without it leaves tiny pointer files.
+2. Install [Unity Hub](https://unity.com/download), sign in and activate a free Personal license if eligible.
+   Install **6000.3.26f1 for Apple Silicon**, matching `client-unity/ProjectSettings/ProjectVersion.txt`.
+   Android Build Support is only needed later for a real Quest build.
+3. Download and install the standalone [Meta XR Simulator (Mac ARM)](https://developers.meta.com/vr/downloads/package/meta-xr-simulator-mac-arm/).
+   Use the standalone application with SDK 207; the old Homebrew guide describes an older distribution.
+4. Run `make sim-check`. For custom installations, set `UNITY` to the Unity executable and
+   `META_XR_SIMULATOR_APP` to the simulator app directory. These are also accepted by the preflight:
+
+   ```bash
+   export UNITY="/path/to/Unity.app/Contents/MacOS/Unity"
+   export META_XR_SIMULATOR_APP="/path/to/MetaXRSimulator.app"
+   make sim-check
+   ```
+
+## Configure and run
+
+Close the Unity Editor, then run from the repository root:
+
+```bash
+make sim-setup
+make sim-open
+```
+
+`sim-setup` enables the OpenXR loader, initialization and supported Meta/Touch features for the **Standalone**
+target, and switches the active build target to macOS. The existing Android configuration is retained.
+You can also run **Silverhand > Configure Project for Meta XR Simulator** inside the Editor.
+
+In the standalone simulator, enable the top-left **XR Simulator runtime** toggle. In Unity, check
+**Project Settings > XR Plug-in Management > Standalone**: OpenXR should be enabled. Resolve applicable
+validation errors in the OpenXR settings. If Unity has a Play Mode runtime override, select the simulator there
+too (or clear the override to use the active system runtime). Restart Unity after changing OpenXR packages.
+
+Open `Assets/Silverhand/Scenes/Main.unity`. Use the simulator's synthetic environment controls to load a furnished
+room before entering Play Mode, so MRUK has a floor and furniture to load. The scene already uses
+`DeviceWithPrefabFallback`; verify room loading in the Console rather than assuming fallback supplies a room.
+Press Play, use the simulator's head/controller controls, and allow Unity's microphone prompt when you want voice.
+
+The Editor defaults to `127.0.0.1:7860`, so it can reach the brain on the same Mac. An existing
+`silverhand.json` in Unity's persistent data directory still overrides this; check the Console if it connects
+elsewhere. Quest builds keep their serialized server address. The client keeps running when focus moves to
+the simulator window.
+
+For live voice, install `uv` and `livekit-server`, then use the existing server commands in another terminal:
+
+```bash
+make setup
+make models
+make up
+```
+
+`make models` downloads large local models; allow roughly 35 GB for the documented stack. Use headphones to
+avoid speaker feedback while testing on the Mac. Before the server is running, connection retry messages are
+expected; they do not establish whether XR initialized successfully.
+
+## First validation pass
+
+- Camera pose changes with the simulator controls and the avatar is visible at room scale.
+- MRUK reports room anchors, navigation builds, and the avatar stands on the floor.
+- With `make up` running, the client joins LiveKit, publishes the microphone and receives her voice.
+- Moving focus between Unity and the simulator does not prevent a connection or stop microphone recovery.
+- Ask her to approach a labeled couch, sit, stand and look at a table; inspect placement, feet and gaze.
+- Speak, interrupt, then speak again; check that voice, gestures and mouth all stop and recover together.
+
+Simulator rendering and timing are development observations. Quest frame rate, real passthrough, physical room
+alignment and the headset's audio behavior still require device testing.
+
+Sources: [Meta simulator setup](https://developers.meta.com/horizon/documentation/unity/unity-simulate-xrsim/),
+[standalone Mac download](https://developers.meta.com/vr/downloads/package/meta-xr-simulator-mac-arm/),
+[Meta's older macOS OpenXR guide](https://github.com/Oculus-VR/homebrew-repo/blob/main/meta-xr-simulator.md).
