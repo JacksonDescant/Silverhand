@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.Build;
+using UnityEditor.SceneManagement;
 using UnityEditor.XR.Management;
 using UnityEditor.XR.Management.Metadata;
 using UnityEngine;
@@ -45,6 +46,13 @@ namespace Silverhand.Editor
             AssetDatabase.SaveAssets();
             Debug.Log("[Silverhand] macOS OpenXR configured. Select Meta XR Simulator as the Play Mode runtime, " +
                       "load a synthetic room, open Main.unity and press Play (docs/simulator-setup.md).");
+        }
+
+        [MenuItem("Silverhand/Open Main Scene")]
+        public static void OpenSimulatorScene()
+        {
+            if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                EditorSceneManager.OpenScene(SceneBuilder.ScenePath);
         }
 
         static void Step(string name, Action action)

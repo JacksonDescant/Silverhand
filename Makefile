@@ -60,7 +60,7 @@ sim-setup:  ## enable desktop OpenXR for Meta XR Simulator (close the Editor fir
 	"$(UNITY)" -batchmode -nographics -buildTarget StandaloneOSX -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.ProjectSetup.ConfigureSimulator
 
 sim-open:  ## open the existing scene in the macOS Editor; see docs/simulator-setup.md
-	"$(UNITY)" -buildTarget StandaloneOSX -projectPath client-unity -scene Assets/Silverhand/Scenes/Main.unity
+	"$(UNITY)" -buildTarget StandaloneOSX -projectPath client-unity -executeMethod Silverhand.Editor.ProjectSetup.OpenSimulatorScene
 
 quest-scene:  ## (re)build the main scene and run Meta's setup fixes, with this Mac's LAN IP baked in (close the Editor first)
 	SILVERHAND_SERVER=$(LAN_IP) $(UNITY_BATCH) -executeMethod Silverhand.Editor.SceneBuilder.Create

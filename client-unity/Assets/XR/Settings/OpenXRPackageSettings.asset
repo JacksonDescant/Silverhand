@@ -430,34 +430,34 @@ MonoBehaviour:
   m_Name: Standalone
   m_EditorClassIdentifier: Unity.XR.OpenXR::UnityEngine.XR.OpenXR.OpenXRSettings
   features:
-  - {fileID: -6534036199216328943}
-  - {fileID: 3240526562909073837}
   - {fileID: -1783197297846186477}
-  - {fileID: 647547245902681192}
-  - {fileID: -8943893934426105756}
-  - {fileID: 6591608510608328314}
-  - {fileID: 6260695665735865598}
-  - {fileID: 7544267477317624642}
-  - {fileID: 211617943664168168}
-  - {fileID: 7589570342000137077}
-  - {fileID: 556234960776736730}
-  - {fileID: 4865743826975903540}
-  - {fileID: -1730044124224273552}
-  - {fileID: -3551580064734730459}
-  - {fileID: 3169757403843233471}
-  - {fileID: 7683079360006631890}
-  - {fileID: 826372584027924313}
-  - {fileID: 4342581779695945150}
-  - {fileID: 6105452516345452567}
-  - {fileID: -2470540197207341813}
-  - {fileID: 2351636505580282175}
   - {fileID: -1534673391223866968}
-  - {fileID: -6576466577027708945}
-  - {fileID: -6972923584295657661}
-  - {fileID: -2017203653741661688}
   - {fileID: -1719188282946790449}
+  - {fileID: -6972923584295657661}
+  - {fileID: 211617943664168168}
+  - {fileID: 6260695665735865598}
+  - {fileID: 826372584027924313}
+  - {fileID: 7683079360006631890}
+  - {fileID: 4865743826975903540}
+  - {fileID: 7589570342000137077}
+  - {fileID: -3551580064734730459}
+  - {fileID: -1730044124224273552}
+  - {fileID: -2470540197207341813}
+  - {fileID: 4342581779695945150}
+  - {fileID: 7544267477317624642}
   - {fileID: 6576911303099521897}
+  - {fileID: -6576466577027708945}
+  - {fileID: -2017203653741661688}
   - {fileID: 395222445439982114}
+  - {fileID: 6591608510608328314}
+  - {fileID: 556234960776736730}
+  - {fileID: 3240526562909073837}
+  - {fileID: -8943893934426105756}
+  - {fileID: 647547245902681192}
+  - {fileID: -6534036199216328943}
+  - {fileID: 6105452516345452567}
+  - {fileID: 3169757403843233471}
+  - {fileID: 2351636505580282175}
   customLoaderName: 
   m_renderMode: 1
   m_latencyOptimization: 0
@@ -509,7 +509,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 3d28f705476c80d47acb3dfade3d3142, type: 3}
   m_Name: MetaXRFoveationFeature Standalone
   m_EditorClassIdentifier: Oculus.VR::Meta.XR.MetaXRFoveationFeature
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Meta XR Foveation
   version: 1.0.0
   featureIdInternal: com.meta.openxr.feature.foveation
@@ -818,7 +818,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 3d28f705476c80d47acb3dfade3d3142, type: 3}
   m_Name: MetaXRFoveationFeature Android
   m_EditorClassIdentifier: Oculus.VR::Meta.XR.MetaXRFoveationFeature
-  m_enabled: 0
+  m_enabled: 1
   nameUi: Meta XR Foveation
   version: 1.0.0
   featureIdInternal: com.meta.openxr.feature.foveation

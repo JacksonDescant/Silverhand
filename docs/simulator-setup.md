@@ -64,6 +64,22 @@ expected; they do not establish whether XR initialized successfully.
 
 ## First validation pass
 
+### Meta editor asks for an Android SDK on macOS
+
+Meta XR Core's editor tools initialize an ADB helper even for the Standalone target. If you see **Android SDK
+not Found**, provide an existing SDK root in Unity's External Tools preferences, or install Google's
+[SDK Platform-Tools for Mac](https://developer.android.com/tools/releases/platform-tools) into an SDK directory
+and launch Unity with `ANDROID_SDK_ROOT` pointing to its parent (the directory containing `platform-tools/adb`):
+
+```bash
+ANDROID_SDK_ROOT="/path/to/android-sdk" make sim-open
+```
+
+This supplies the tools used by Meta's editor check. Building an Android APK still requires the complete Android
+Build Support module, SDK, NDK and JDK. For simulator testing, keep the active build target on macOS.
+
+### Scene and conversation checks
+
 - Camera pose changes with the simulator controls and the avatar is visible at room scale.
 - MRUK reports room anchors, navigation builds, and the avatar stands on the floor.
 - With `make up` running, the client joins LiveKit, publishes the microphone and receives her voice.
