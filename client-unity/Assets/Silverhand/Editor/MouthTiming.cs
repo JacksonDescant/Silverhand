@@ -24,7 +24,8 @@ namespace Silverhand.Editor
 
         public static void Run()
         {
-            var dir = Path.GetFullPath(Path.Combine("..", "data", "body-smoke", "capture"));
+            var dir = Environment.GetEnvironmentVariable("SILVERHAND_MOUTH_CAPTURE_DIR") ??
+                Path.GetFullPath(Path.Combine("..", "data", "body-smoke", "capture"));
             var capture = JObject.Parse(File.ReadAllText(Path.Combine(dir, "capture.json")));
             var rate = (int)capture["rate"]!;
             var bytes = File.ReadAllBytes(Path.Combine(dir, "voice.pcm"));

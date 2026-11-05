@@ -72,6 +72,7 @@ namespace Silverhand.Body
             TurnRightId = Animator.StringToHash("TurnRight"), GestureSpeedId = Animator.StringToHash("GestureSpeed");
 
         Animator _anim;
+        SeatedPoseFitter _seatFit;
         NavMeshAgent _agent;
         BoneGestures _bones;
         int _talkingLayer = -1;
@@ -122,6 +123,7 @@ namespace Silverhand.Body
         void Awake()
         {
             _anim = GetComponent<Animator>();
+            _seatFit = GetComponent<SeatedPoseFitter>() ?? gameObject.AddComponent<SeatedPoseFitter>();
             _agent = GetComponent<NavMeshAgent>();
             _bones = GetComponent<BoneGestures>();
             _agent.updateRotation = false;
@@ -462,6 +464,7 @@ namespace Silverhand.Body
             _busy = true;
             _agent.enabled = false;
             _standSpot = approach;
+            _seatFit.SetSeat(seat, room);
             _anim.SetBool(SittingId, true);
             var from = transform.position;
             var to = new Vector3(seat.x, from.y, seat.z) + facing * seatedFeetForward;
@@ -473,7 +476,7 @@ namespace Silverhand.Body
 
         IEnumerator GetUp()
         {
-            if (_posture == BodyStatePosture.Sitting)
+            if (_posture == BodyStatePosture.Sitting || _anim.GetBool(SittingId))
             {
                 _busy = true;
                 _anim.SetBool(SittingId, false);
@@ -757,6 +760,7 @@ namespace Silverhand.Body
 
         void OnAnimatorIK(int layerIndex)
         {
+            if (layerIndex == 0) _seatFit.Apply();
             if (layerIndex == _gestureLayer)
             {
                 Aim();

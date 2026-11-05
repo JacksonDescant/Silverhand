@@ -137,3 +137,11 @@ times reflect the actual animation finishing rather than a deliberately slower c
 was active caused a native crash in Meta's `OVRPlugin.dylib` OpenXR event handler. A fresh Editor run works. This
 is an observed limitation of the current simulator/SDK setup; do not treat successful motor checks as a
 crash-free-session result. Crash dump files are excluded from Git.
+
+## Seated fitting and recovery follow-up
+
+The runtime fitter now adapts pelvis/feet to a reported seat and floor, with blended release when standing.
+`make sim-seat-sweep` runs nine height/yaw combinations plus invalid-target and interrupted-sit recovery checks;
+all 22 passed. LivingRoom and GameRoom each passed their separate native-seat baselines (5/5).
+See [measurements, limits and the Quest checklist](seated-fit-and-session-validation.md) before adopting the
+0.08 m hip clearance / 0.25 s blend / 0.25 m adjustment cap on another avatar or physical seat.

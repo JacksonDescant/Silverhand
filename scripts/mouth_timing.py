@@ -12,7 +12,9 @@ or from loudness alone.
 """
 
 import base64
+import argparse
 import json
+from pathlib import Path
 
 import numpy as np
 
@@ -98,9 +100,12 @@ def audio_clock(capture: dict, pcm: np.ndarray, timeline: list) -> np.ndarray:
 
 
 def main() -> None:
-    capture = json.loads((DIR / "capture.json").read_text())
-    timing = json.loads((DIR / "timing.json").read_text())
-    pcm = np.frombuffer((DIR / "voice.pcm").read_bytes(), dtype=np.int16) / 32768
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--capture-dir", type=Path, default=DIR)
+    directory = parser.parse_args().capture_dir
+    capture = json.loads((directory / "capture.json").read_text())
+    timing = json.loads((directory / "timing.json").read_text())
+    pcm = np.frombuffer((directory / "voice.pcm").read_bytes(), dtype=np.int16) / 32768
     lead = load_config()["senses"]["mouth"]["lead"]
     env = envelope(capture, pcm, timing["timeline"])
     mouths = [m for _, m in capture["messages"] if m["type"] == "mouth"]

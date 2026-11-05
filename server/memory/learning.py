@@ -22,6 +22,8 @@ def facts_from(text: str) -> list[Fact]:
             continue
         explicit = re.match(r"^(?:please\s+)?remember\s+(?:that\s+)?(.+)$", sentence, re.I)
         claim = explicit[1] if explicit else sentence
+        # Spoken corrections commonly start with a discourse marker; it is not part of the fact.
+        claim = re.sub(r"^(?:actually|correction|to correct that)[,:]?\s+", "", claim, flags=re.I)
         patterns = (
             (r"(?:my name is|call me) (.{1,80})", "name", "The user's name is {}."),
             (r"I (?:now )?(?:live in|am based in|moved to) (.{1,120})", "residence", "The user lives in {}."),

@@ -52,7 +52,7 @@ csharp:  ## regenerate the Unity client's protocol classes (server/protocol/mess
 quest-setup:  ## apply the Quest project settings to client-unity/ (close the Unity Editor first)
 	$(UNITY_BATCH) -executeMethod Silverhand.Editor.ProjectSetup.Configure
 
-.PHONY: sim-check sim-config sim-setup sim-open sim-baseline
+.PHONY: sim-check sim-config sim-setup sim-open sim-baseline sim-seat-sweep sim-voice-probe
 SIM_CONFIG ?= $(CURDIR)/data/simulator-config/sim_core_configuration.json
 
 sim-config:  ## copy simulator configuration locally and select JPG passthrough for macOS
@@ -73,6 +73,12 @@ sim-open: sim-config  ## open the existing scene in the macOS Editor; see docs/s
 
 sim-baseline: sim-config  ## open Main, enter Play Mode and export model-free motor checks (close the Editor first)
 	META_XRSIM_CONFIG_JSON="$(SIM_CONFIG)" "$(UNITY)" -buildTarget StandaloneOSX -projectPath client-unity -executeMethod Silverhand.Editor.SimulatorTuning.StartBaseline
+
+sim-seat-sweep: sim-config  ## test temporary seat heights/yaws and mid-sit recovery (close the Editor first)
+	META_XRSIM_CONFIG_JSON="$(SIM_CONFIG)" "$(UNITY)" -buildTarget StandaloneOSX -projectPath client-unity -executeMethod Silverhand.Editor.SimulatorTuning.StartSeatSweep
+
+sim-voice-probe:  ## recorded speech with real Unity motors; launch Unity with SILVERHAND_EDITOR_NO_MIC=1 first
+	uv run python -m scripts.simulator_voice_probe
 
 quest-scene:  ## (re)build the main scene and run Meta's setup fixes, with this Mac's LAN IP baked in (close the Editor first)
 	SILVERHAND_SERVER=$(LAN_IP) $(UNITY_BATCH) -executeMethod Silverhand.Editor.SceneBuilder.Create

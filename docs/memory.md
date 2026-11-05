@@ -90,3 +90,13 @@ was closed. The latest bounded regression run passed **152 tests**, including al
 integration tests, with `tests/test_omni.py` and `tests/test_token2wav.py` excluded for that native failure. The
 standalone memory suite passed 26 tests. This is an unresolved environment/runtime limit, not a claim of complete
 live model validation. The memory layer itself does not allocate Metal resources.
+
+### Reconnect follow-up — 2026-11-05
+
+After the macOS update, the full suite runs successfully with native Metal access: **177 tests passed**.
+Six fresh real LiveKit sessions verified learn/recall/correct/forget on an isolated synthetic profile. A repeated
+trial correctly recalled the negative preference after correction; some replies still invented shared-history
+details. Recall context now omits historical assistant answers and gives current corrections priority.
+Spoken “Actually” / “Correction” prefixes are recognized by the conservative fact parser. Topic forgetting now
+covers all matches rather than one 20-record page, including superseded sources and matching recall episodes.
+See [the detailed evidence and open issues](seated-fit-and-session-validation.md).

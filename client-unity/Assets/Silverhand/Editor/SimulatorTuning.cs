@@ -21,7 +21,12 @@ namespace Silverhand.Editor
         static SimulatorTuning() => EditorApplication.update += AutoStart;
 
         [MenuItem("Silverhand/Simulator Tuning/Start Scene and Baseline")]
-        public static void StartBaseline()
+        public static void StartBaseline() => StartScene(false);
+
+        [MenuItem("Silverhand/Simulator Tuning/Start Seat Fit Sweep")]
+        public static void StartSeatSweep() => StartScene(true);
+
+        static void StartScene(bool sweep)
         {
             if (!EditorApplication.isPlaying)
             {
@@ -30,6 +35,7 @@ namespace Silverhand.Editor
                     return;
             }
             SessionState.SetBool(AutoRunKey, true);
+            SessionState.SetBool(AutoRunKey + ".sweep", sweep);
             SessionState.SetFloat(AutoRunKey + ".at", (float)EditorApplication.timeSinceStartup);
             if (!EditorApplication.isPlaying) EditorApplication.EnterPlaymode();
         }
@@ -48,7 +54,8 @@ namespace Silverhand.Editor
             window.Bind();
             if (!window.FloorReady) return;
             SessionState.SetBool(AutoRunKey, false);
-            window.Begin();
+            if (SessionState.GetBool(AutoRunKey + ".sweep", false)) window.BeginSeatSweep();
+            else window.Begin();
         }
         static readonly string[] Fields = { "seatedFeetForward", "seatApproach", "walkClipSpeed",
             "faceUserBeyondDegrees", "quietArms", "talkingArms", "gesturingArms", "relaxedFingers", "talkHangover" };
@@ -58,6 +65,10 @@ namespace Silverhand.Editor
         BodyState _state;
         readonly List<object> _results = new();
         readonly Queue<Intent> _plan = new();
+        readonly Dictionary<string, Pose> _trialSeats = new();
+        List<Pose> _originalSeats;
+        string _sweepAnchor;
+        string _interruptSeatId;
         Intent _pending;
         Dictionary<string, float> _pendingValues;
         double _sentAt, _nextAt;
@@ -87,6 +98,7 @@ namespace Silverhand.Editor
         }
         void OnDisable()
         {
+            RestoreSeats();
             EditorApplication.update -= Tick;
             if (_connection != null) _connection.EditorMessageSent -= Observe;
         }
@@ -147,6 +159,7 @@ namespace Silverhand.Editor
             if (_running && GUILayout.Button("Cancel baseline and stop movement"))
             {
                 _running = false; _plan.Clear(); _pending = null;
+                RestoreSeats();
                 Send(Move(IntentAction.Idle));
             }
             EditorGUILayout.Space();
@@ -156,6 +169,14 @@ namespace Silverhand.Editor
                 var settings = new SerializedObject(_body);
                 foreach (var name in Fields) EditorGUILayout.PropertyField(settings.FindProperty(name));
                 settings.ApplyModifiedProperties();
+                var fitter = _body.GetComponent<SeatedPoseFitter>();
+                if (fitter != null)
+                {
+                    var fitSettings = new SerializedObject(fitter);
+                    EditorGUILayout.PropertyField(fitSettings.FindProperty("fitEnabled"));
+                    EditorGUILayout.PropertyField(fitSettings.FindProperty("hipClearance"));
+                    fitSettings.ApplyModifiedProperties();
+                }
             }
             _notes = EditorGUILayout.TextField("Visual observations", _notes);
             if (GUILayout.Button("Export trial values and results")) Export();
@@ -169,6 +190,7 @@ namespace Silverhand.Editor
         void Begin()
         {
             if (_pending != null || _running) return;
+            RestoreSeats();
             if (!FloorReady)
             {
                 _message = "Baseline needs a loaded NavMesh and a disconnected local client.";
@@ -204,6 +226,10 @@ namespace Silverhand.Editor
         void Send(Intent intent)
         {
             if (!Ready || _pending != null) return;
+            if (_trialSeats.TryGetValue(intent.Id, out var trial) && _room.Seats.TryGetValue(_sweepAnchor, out var poses))
+            {
+                poses.Clear(); poses.Add(trial);
+            }
             _pending = intent; _sentAt = EditorApplication.timeSinceStartup;
             _pendingValues = Values();
             _standingFromSeat = intent.Action == IntentAction.Stand && _body.GetComponent<Animator>().GetBool("Sitting");
@@ -228,7 +254,13 @@ namespace Silverhand.Editor
                 (_pending.Action == IntentAction.SitOn || _standingFromSeat);
             var poseReady = !checkPose || (!animator.IsInTransition(0) &&
                 state.IsName(_pending.Action == IntentAction.SitOn ? "Sitting" : "Locomotion"));
-            var ok = status == _expected && poseReady;
+            var fit = _body.GetComponent<SeatedPoseFitter>();
+            var checkFit = checkPose && _pending.Action == IntentAction.SitOn && fit != null && fit.fitEnabled;
+            var fitReady = !checkFit || (fit.HasFloor && !fit.Limited && fit.Weight > 0.99f &&
+                Mathf.Abs(fit.HipError) < 0.02f && Mathf.Abs(fit.LeftSoleDistance) < 0.015f &&
+                Mathf.Abs(fit.RightSoleDistance) < 0.015f && fit.LeftTargetError < 0.02f && fit.RightTargetError < 0.02f);
+            if (_standingFromSeat && fit != null) fitReady &= fit.Weight < 0.01f;
+            var ok = status == _expected && poseReady && fitReady;
             if (ok) _passed++; else _failed++;
             var hips = animator.GetBoneTransform(HumanBodyBones.Hips);
             var agent = _body.GetComponent<NavMeshAgent>();
@@ -249,7 +281,9 @@ namespace Silverhand.Editor
             }
             _results.Add(new { action = _pending.Action, target = _pending.Target, expected = _expected,
                 actual = status, passed = ok, reason, seconds = EditorApplication.timeSinceStartup - _sentAt,
-                values = _pendingValues, seat,
+                values = _pendingValues, seat, fitReady,
+                seatedFit = fit == null ? null : new { fit.fitEnabled, fit.hipClearance, fit.Weight, fit.HasFloor,
+                    fit.Limited, fit.HipError, fit.LeftSoleDistance, fit.RightSoleDistance, fit.LeftTargetError, fit.RightTargetError },
                 floors, navigation = new { agentType = agent.agentTypeID, baseOffset = agent.baseOffset,
                     overrideVoxelSize = build.overrideVoxelSize, voxelSize = build.voxelSize },
                 poseReady, animationTransition = animator.IsInTransition(0), animationNormalizedTime = state.normalizedTime,
@@ -257,7 +291,7 @@ namespace Silverhand.Editor
                 root = _body.transform.position, hips = hips != null ? Position(hips.position) : null,
                 leftFoot = BonePosition(animator, HumanBodyBones.LeftFoot), rightFoot = BonePosition(animator, HumanBodyBones.RightFoot),
                 leftToes = BonePosition(animator, HumanBodyBones.LeftToes), rightToes = BonePosition(animator, HumanBodyBones.RightToes) });
-            _message = $"{_pending.Action}: {status}, pose ready={poseReady} ({reason}). Passed {_passed}, failed {_failed}.";
+            _message = $"{_pending.Action}: {status}, pose ready={poseReady}, fit ready={fitReady} ({reason}). Passed {_passed}, failed {_failed}.";
             Debug.Log("[Silverhand tuning] " + _message);
             _pending = null; _nextAt = EditorApplication.timeSinceStartup + 0.75;
             Repaint();
@@ -265,12 +299,81 @@ namespace Silverhand.Editor
 
         void Tick()
         {
-            if (!EditorApplication.isPlaying) { _running = false; _plan.Clear(); _pending = null; return; }
+            if (!EditorApplication.isPlaying) { RestoreSeats(); _running = false; _plan.Clear(); _pending = null; return; }
+            if (_pending != null && _pending.Id == _interruptSeatId)
+            {
+                var state = _body.GetComponent<Animator>().GetCurrentAnimatorStateInfo(0);
+                if (state.IsName("SitDown") && state.normalizedTime > 0.3f)
+                {
+                    _interruptSeatId = null;
+                    _expected = IntentStatusStatus.Interrupted;
+                    var stand = Move(IntentAction.Stand);
+                    _connection.InjectEditorMessage(stand); // observes the superseded sit's interruption first
+                    _pending = stand; _sentAt = EditorApplication.timeSinceStartup;
+                    _pendingValues = Values(); _standingFromSeat = true; _expected = IntentStatusStatus.Arrived;
+                }
+            }
             if (_pending != null && EditorApplication.timeSinceStartup - _sentAt > 40) Finish("timeout", "No terminal status within 40 seconds");
             if (!_running || _pending != null || EditorApplication.timeSinceStartup < _nextAt) return;
-            if (!Ready) { _running = false; _message = "Stopped: scene/client changed."; return; }
+            if (!Ready) { RestoreSeats(); _running = false; _message = "Stopped: scene/client changed."; return; }
             if (_plan.Count > 0) Send(_plan.Dequeue());
-            else { _running = false; Export(); }
+            else { _running = false; Export(); RestoreSeats(); }
+        }
+
+        void BeginSeatSweep()
+        {
+            if (!FloorReady) return;
+            RestoreSeats();
+            _sweepAnchor = _room.Seats.FirstOrDefault(s => s.Value.Count > 0).Key;
+            var floor = _room.Anchors.FirstOrDefault(a => a.Key.StartsWith("floor_")).Value;
+            if (_sweepAnchor == null || floor == null) { _message = "Sweep needs a seat and a floor."; return; }
+            var normal = floor.transform.forward;
+            if (normal.y < 0) normal = -normal;
+            var plane = new Plane(normal, floor.transform.position);
+            Vector3? centre = null;
+            var origin = _body.transform.position;
+            foreach (var offset in new[] { Vector3.zero, Vector3.right, Vector3.left, Vector3.forward, Vector3.back })
+            {
+                if (!NavMesh.SamplePosition(origin + offset, out var hit, 0.3f, NavMesh.AllAreas)) continue;
+                var clear = true;
+                foreach (var direction in new[] { Vector3.forward, Vector3.right, Vector3.back, Vector3.left })
+                {
+                    var path = new NavMeshPath();
+                    if (!NavMesh.SamplePosition(hit.position + direction * 0.55f, out var edge, 0.15f, NavMesh.AllAreas) ||
+                        !NavMesh.CalculatePath(hit.position, edge.position, NavMesh.AllAreas, path) ||
+                        path.status != NavMeshPathStatus.PathComplete) { clear = false; break; }
+                }
+                if (clear) { centre = plane.ClosestPointOnPlane(hit.position); break; }
+            }
+            if (!centre.HasValue) { _message = "Sweep needs a clear floor patch with four reachable approaches."; return; }
+            _originalSeats = new List<Pose>(_room.Seats[_sweepAnchor]);
+            _plan.Clear(); _results.Clear(); _passed = _failed = 0;
+            _plan.Enqueue(Move(IntentAction.Stand));
+            foreach (var height in new[] { 0.35f, 0.45f, 0.55f })
+                foreach (var yaw in new[] { 0f, 90f, 180f })
+                {
+                    var sit = Move(IntentAction.SitOn, Anchor(_sweepAnchor));
+                    _trialSeats[sit.Id] = new Pose(centre.Value + normal * height, Quaternion.Euler(0, yaw, 0));
+                    _plan.Enqueue(sit); _plan.Enqueue(Move(IntentAction.Stand));
+                }
+            _plan.Enqueue(Move(IntentAction.SitOn, Anchor("__missing_simulator_anchor__")));
+            var interrupt = Move(IntentAction.SitOn, Anchor(_sweepAnchor));
+            _trialSeats[interrupt.Id] = new Pose(centre.Value + normal * 0.45f, Quaternion.identity);
+            _interruptSeatId = interrupt.Id;
+            _plan.Enqueue(interrupt);
+            _notes = "Synthetic seat-pose sweep: 0.35/0.45/0.55 m above floor, yaw 0/90/180. " +
+                "Temporary MRUK seat-list override on a reachable floor patch; no physical cushion geometry. " +
+                "Verifies joint/sole estimates, release on standing and mid-sit stand recovery; not cushion-contact validation.";
+            _running = true; _nextAt = EditorApplication.timeSinceStartup;
+        }
+
+        void RestoreSeats()
+        {
+            if (_originalSeats != null && _room != null && _sweepAnchor != null &&
+                _room.Seats.TryGetValue(_sweepAnchor, out var seats))
+            { seats.Clear(); seats.AddRange(_originalSeats); }
+            _originalSeats = null; _sweepAnchor = null; _trialSeats.Clear();
+            _interruptSeatId = null;
         }
 
         void Export()

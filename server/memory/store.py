@@ -16,6 +16,8 @@ _EXPAND = {
     "based": ("lives", "residence"), "location": ("lives", "residence"), "city": ("lives", "residence"),
     "job": ("occupation", "works"), "work": ("works", "occupation", "employer"),
     "favorite": ("likes", "preference"), "favourite": ("likes", "preference"), "prefer": ("likes", "preference"),
+    "residence": ("live", "lives", "living", "based", "moved", "address"),
+    "occupation": ("work", "works", "job"), "employer": ("work", "works", "employer"),
 }
 
 
@@ -155,18 +157,27 @@ class MemoryStore:
                 db.execute("DELETE FROM memory_episodes WHERE user_id=?", (self.user_id,))
                 db.execute("DELETE FROM memory_facts WHERE user_id=?", (self.user_id,))
             return count
+        # Deletion must cover every match, including superseded episodes, rather than the bounded recall page.
+        # Resolve all IDs before deleting so source cascades cannot hide related records halfway through.
+        terms = query_terms(request)
         with self._connect() as db:
-            sources = db.execute("SELECT episode_id FROM memory_sources WHERE user_id=? AND key=?", (self.user_id, request)).fetchall()
-            if sources:
-                db.execute("DELETE FROM memory_episodes WHERE user_id=? AND id IN (SELECT episode_id FROM memory_sources WHERE user_id=? AND key=?)",
-                           (self.user_id, self.user_id, request))
-                return len(sources)
-        results = self.search(request, 20)
-        for fact in results["facts"]:
-            self.delete("facts", fact["id"])
-        for episode in results["episodes"]:
-            self.delete("episodes", episode["id"])
-        return len(results["facts"]) + len(results["episodes"])
+            facts = {r[0] for r in db.execute("SELECT id FROM memory_facts WHERE user_id=? AND key=?", (self.user_id, request))}
+            keys = {request}
+            if terms:
+                matches = db.execute('''SELECT f.id,f.key FROM memory_facts_fts JOIN memory_facts f
+                    ON f.id=memory_facts_fts.rowid WHERE memory_facts_fts MATCH ? AND f.user_id=?''', (terms, self.user_id)).fetchall()
+                facts.update(r["id"] for r in matches)
+                keys.update(r["key"] for r in matches)
+            episodes = {r[0] for key in keys for r in db.execute(
+                "SELECT episode_id FROM memory_sources WHERE user_id=? AND key=?", (self.user_id, key))}
+            if terms:
+                episodes.update(r[0] for r in db.execute('''SELECT e.id FROM memory_episodes_fts JOIN memory_episodes e
+                    ON e.id=memory_episodes_fts.rowid WHERE memory_episodes_fts MATCH ? AND e.user_id=?''', (terms, self.user_id)))
+            for identifier in episodes:
+                db.execute("DELETE FROM memory_episodes WHERE id=? AND user_id=?", (identifier, self.user_id))
+            remaining = sum(db.execute("DELETE FROM memory_facts WHERE id=? AND user_id=?", (identifier, self.user_id)).rowcount
+                            for identifier in facts)
+            return len(episodes) + remaining
 
     def export(self) -> dict:
         return {"version": 1, "user_id": self.user_id, "facts": self.list(), "episodes": self.list("episodes")}

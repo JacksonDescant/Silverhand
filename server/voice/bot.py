@@ -149,7 +149,7 @@ def connect(brain: BrainProcessor, assistant_agg: FrameProcessor) -> None:
         brain.assistant_turn_stopped(message.content, message.interrupted)
 
 
-def build_stages() -> VoiceStages:
+def build_stages(*, memory_user: str | None = None) -> VoiceStages:
     """One model hears, writes and speaks (server/voice/omni.py): omni.configured(), qwen by default."""
     cfg = load_config()
     which = omni.configured()
@@ -162,7 +162,8 @@ def build_stages() -> VoiceStages:
             memory_cfg = cfg["memory"]
             if memory_cfg["backend"] != "sqlite_fts":
                 raise ValueError("memory.backend must be sqlite_fts")
-            memory = MemorySession(MemoryStore(repo_path(memory_cfg["companion_db"]), memory_cfg["user_id"]),
+            memory = MemorySession(MemoryStore(repo_path(memory_cfg["companion_db"]),
+                                              memory_user or os.environ.get("SILVERHAND_MEMORY_USER", memory_cfg["user_id"])),
                                    top_k=memory_cfg["top_k"], budget_ms=memory_cfg["hot_path_budget_ms"],
                                    max_chars=memory_cfg["max_context_chars"])
         except Exception:

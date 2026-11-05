@@ -102,7 +102,12 @@ namespace Silverhand.Net
             Application.runInBackground = true;
 #endif
             LoadOverride();
+#if UNITY_EDITOR
+            if (Environment.GetEnvironmentVariable("SILVERHAND_EDITOR_NO_MIC") != "1")
+                yield return RequestMicrophone();
+#else
             yield return RequestMicrophone();
+#endif
             while (true)
             {
                 while (!ReadyForSession)
@@ -220,6 +225,13 @@ namespace Silverhand.Net
 
         IEnumerator PublishMicrophone()
         {
+#if UNITY_EDITOR
+            if (Environment.GetEnvironmentVariable("SILVERHAND_EDITOR_NO_MIC") == "1")
+            {
+                Debug.Log("[Silverhand] automated voice test: local microphone disabled");
+                yield break;
+            }
+#endif
             // As LiveKit's Meet sample does: starting Unity's microphone first makes Microphone.devices available on Android.
             Microphone.Start(null, true, 10, 44100);
             if (Microphone.devices.Length == 0)

@@ -101,3 +101,10 @@ Load a furnished environment before Play. Use headphones, then test a brief exch
 request sitting/standing. Stop Play before editing C# or finishing microphone testing. Simulator timing is not
 Quest performance. See [the measured seating comparison](simulator-tuning.md#first-measured-offset-comparison-2026-11-05)
 for the 0.25 / 0.30 / 0.35 m trials; shared placement and arm weights remain unchanged.
+
+## Follow-up with real Unity movement
+
+The combined recorded-speech test completed real Unity walk/sit/stand actions during voice playback and received
+an interruption signal after approximately 421 ms. The interrupted capture's lip replay scored substantially
+worse than the earlier uninterrupted capture. Keep the previous buffer and lip-lead defaults pending diagnosis.
+See [the full results, reproducible probe and unresolved lip-timing issue](seated-fit-and-session-validation.md).

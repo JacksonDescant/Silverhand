@@ -186,7 +186,7 @@ class ScriptedUser(FrameProcessor):
 
 async def run() -> tuple[list[dict], Path]:
     clips = user_audio()
-    stages = build_stages()
+    stages = build_stages(memory_user=load_config()["memory"]["user_id"])
     capture, results = ReplyCapture(), []
     user = ScriptedUser(clips, capture, results)
     await stages.brain.warm_up()
