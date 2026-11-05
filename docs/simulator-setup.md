@@ -31,6 +31,12 @@ make sim-setup
 make sim-open
 ```
 
+`sim-open` and `sim-baseline` first copy the installed simulator's configuration and tracking data into
+`data/simulator-config/`, select JPG passthrough transport, and pass the generated file to Unity using
+`META_XRSIM_CONFIG_JSON`. The installed application is not modified. `META_XR_SIMULATOR_APP` locates custom
+installations; `SIM_CONFIG` changes the generated file's location. Launch Unity with these commands so it
+inherits that environment setting. Launching directly from Hub does not apply this local configuration.
+
 `sim-setup` enables the OpenXR loader, initialization and supported Meta/Touch features for the **Standalone**
 target, and switches the active build target to macOS. The existing Android configuration is retained.
 You can also run **Silverhand > Configure Project for Meta XR Simulator** inside the Editor.
@@ -72,25 +78,33 @@ development Mac; the project stays on the updated LTS line. See the official
 [Unity LTS release](https://unity.com/releases/editor/whats-new/6000.3.28f1) and
 [OpenXR changelog](https://docs.unity3d.com/Packages/com.unity.xr.openxr@1.19/changelog/CHANGELOG.html).
 
-The updated project imported and compiled successfully, but Play Mode still shut down XR after
-Meta reported `Passthrough is not initialized` followed by `xrEndFrame: XR_ERROR_RUNTIME_FAILURE`.
-No updated motor baseline completed. A running synthetic room process alone does not prove its passthrough
-images are ready.
-
-The same Mac (M5 Pro, macOS 27.0.1) independently failed Apple's native `makeSharedEvent()` call,
-even with Command Line Tools updated to 27.2. With MLX/MLX Metal 0.32.4, 156 server tests passed and
-six GPU tests failed with `Failed to create Metal shared event`. These are separate observations;
-the connection between the Metal failure and XR passthrough has not been established.
+On this M5 Pro, macOS 27.0.1 failed Apple's native `makeSharedEvent()` call and six GPU tests failed with
+`Failed to create Metal shared event`. After updating to macOS 27.2 (26B123) and restarting, native Metal
+queue/event creation succeeded and all 162 server tests passed with MLX/MLX Metal 0.32.4. The update and
+restart were performed together, so this does not isolate which resolved the failure.
 
 Run `make metal-check` in a normal Terminal with Apple's Command Line Tools installed. It returns a
 nonzero status if a Metal device, command queue or shared event cannot be created. A restricted sandbox
 can also deny GPU access, so repeat outside it before concluding the OS has a problem. It deliberately
 does not gate `sim-check`, since a passing Metal check cannot establish XR readiness.
 
-Apple Software Update offers macOS 27.2 (26B123) on this machine. After saving work and installing/restarting,
-repeat `make metal-check`, `make test` and a fresh `make sim-baseline` with a synthetic room loaded.
-Do not consider the update a verified fix until those checks finish. If Metal passes but XR still fails,
-investigate Meta's synthetic environment/passthrough initialization separately.
+### Black viewport or passthrough errors
+
+After the OS update, MRUK/NavMesh and all five motor checks worked, but the vendor's `gpu_handle` texture
+transport still produced black viewports and `Image index is out of range when styling passthrough` /
+`Failed to get image from swapchain` messages. The local JPG configuration restored a visible room and avatar.
+See [Meta's texture transport guidance](https://developers.meta.com/horizon/documentation/unreal/xrsim-ses/).
+JPG is a compatibility fallback; do not use its timing to estimate Quest rendering performance.
+
+Stop Play Mode before reloading the room. If **Choose environment** reports a failed restart on
+`localhost:33792`, use its **Force close** control, then select LivingRoom again before entering Play Mode.
+A stalled room process caused checkerboard output even after selecting JPG. A running server process alone
+does not establish that its images are ready. Restart Unity after changing the configuration because the
+runtime caches its texture format.
+
+With JPG and a fresh LivingRoom server, both the avatar and room rendered and the pose-aware baseline passed
+5/5: stand, walk, sit, stand from seat and expected rejection of an invalid seat. Live AI conversation and
+physical Quest behavior remain separate validation steps.
 
 ### Meta editor asks for an Android SDK on macOS
 

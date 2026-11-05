@@ -52,7 +52,12 @@ csharp:  ## regenerate the Unity client's protocol classes (server/protocol/mess
 quest-setup:  ## apply the Quest project settings to client-unity/ (close the Unity Editor first)
 	$(UNITY_BATCH) -executeMethod Silverhand.Editor.ProjectSetup.Configure
 
-.PHONY: sim-check sim-setup sim-open sim-baseline
+.PHONY: sim-check sim-config sim-setup sim-open sim-baseline
+SIM_CONFIG ?= $(CURDIR)/data/simulator-config/sim_core_configuration.json
+
+sim-config:  ## copy simulator configuration locally and select JPG passthrough for macOS
+	python3 scripts/prepare_simulator.py --output "$(SIM_CONFIG)"
+
 .PHONY: metal-check
 metal-check:  ## native Apple Metal queue/event diagnostic; run outside a restrictive sandbox
 	swift scripts/check_metal.swift
@@ -63,11 +68,11 @@ sim-check:  ## check simulator prerequisites without loading AI models
 sim-setup:  ## enable desktop OpenXR for Meta XR Simulator (close the Editor first)
 	"$(UNITY)" -batchmode -nographics -buildTarget StandaloneOSX -projectPath client-unity -quit -logFile - -executeMethod Silverhand.Editor.ProjectSetup.ConfigureSimulator
 
-sim-open:  ## open the existing scene in the macOS Editor; see docs/simulator-setup.md
-	"$(UNITY)" -buildTarget StandaloneOSX -projectPath client-unity -executeMethod Silverhand.Editor.ProjectSetup.OpenSimulatorScene
+sim-open: sim-config  ## open the existing scene in the macOS Editor; see docs/simulator-setup.md
+	META_XRSIM_CONFIG_JSON="$(SIM_CONFIG)" "$(UNITY)" -buildTarget StandaloneOSX -projectPath client-unity -executeMethod Silverhand.Editor.ProjectSetup.OpenSimulatorScene
 
-sim-baseline:  ## open Main, enter Play Mode and export model-free motor checks (close the Editor first)
-	"$(UNITY)" -buildTarget StandaloneOSX -projectPath client-unity -executeMethod Silverhand.Editor.SimulatorTuning.StartBaseline
+sim-baseline: sim-config  ## open Main, enter Play Mode and export model-free motor checks (close the Editor first)
+	META_XRSIM_CONFIG_JSON="$(SIM_CONFIG)" "$(UNITY)" -buildTarget StandaloneOSX -projectPath client-unity -executeMethod Silverhand.Editor.SimulatorTuning.StartBaseline
 
 quest-scene:  ## (re)build the main scene and run Meta's setup fixes, with this Mac's LAN IP baked in (close the Editor first)
 	SILVERHAND_SERVER=$(LAN_IP) $(UNITY_BATCH) -executeMethod Silverhand.Editor.SceneBuilder.Create

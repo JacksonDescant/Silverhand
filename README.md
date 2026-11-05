@@ -148,7 +148,8 @@ make up
 
 **No headset:** use the [Meta XR Simulator setup](docs/simulator-setup.md) on Apple Silicon macOS.
 `make sim-check` checks client prerequisites, `make sim-setup` configures desktop OpenXR, and `make sim-open`
-opens the existing scene for Play Mode. Live conversation uses the same local server (`make up`).
+opens the existing scene with a local JPG passthrough configuration for Play Mode. Live conversation uses
+the same local server (`make up`).
 
 | Command | What it does |
 |---|---|
