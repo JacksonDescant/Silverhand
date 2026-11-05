@@ -25,6 +25,7 @@ AI companions today live in apps you open and close. Silverhand explores the alt
 | **Behaves between sentences** | She looks away while thinking and back when she speaks, nods at your pauses, glances around the room in lulls, and sits down on her own after a long one. |
 | **Speaks with real lips** | Her mouth is driven by phonemes taken from her own voice, shaped with coarticulation and timed to the sound on the headset. |
 | **Stays private** | Every model runs on the Mac. The headset is a thin client: mic, head pose and rendering. |
+| **Remembers between sessions** | Explicit facts and searchable conversations persist locally, with correction and forgetting controls. This first version uses keyword retrieval; see [memory details](docs/memory.md). |
 
 <p align="center">
   <img alt="Her face speaking side by side: loudness-driven jaw on the left, phoneme lip-sync on the right" src="docs/images/lipsync.gif" width="640">
@@ -103,7 +104,7 @@ Latency is voice to voice: from the end of your speech to the first sound of her
 | First headset build, for comparison | 3.4 s |
 | Memory, full stack | about 25 GB with Qwen, 17 GB with MiniCPM, on a 64 GB M5 MacBook Pro |
 | Echo cancellation on the headset speakers | 0 self-interruptions in 16 turns |
-| Tests | 134 unit tests, plus scripted end-to-end smoke runs |
+| Tests | 162 tests collected; current validation and native runtime limits are documented in [memory details](docs/memory.md) |
 
 For scale, people typically start replying within about 200 ms of a turn ending ([Stivers et al., 2009](https://doi.org/10.1073/pnas.0812867106)). There's still a gap to close.
 
@@ -160,6 +161,9 @@ opens the existing scene for Play Mode. Live conversation uses the same local se
 | `make bench` | Summarises latency by stage |
 | `make quest-faces`, `quest-poses`, `quest-mouth` | Render her at the headset's resolution to check changes without putting it on |
 | `make quest-perf` | Headset frame rate |
+| `make memory-list` | Inspect saved facts for the active local profile |
+| `make memory-smoke` | Synthetic cross-session memory checks and lookup timing; no models |
+| `make sim-baseline` | Model-free walking/sitting checks in Meta XR Simulator |
 | `make test` | The unit tests |
 
 Model IDs, ports and thresholds live in [`server/config.yaml`](server/config.yaml). Her personality lives in [`persona/character.md`](persona/character.md), loaded at runtime and never hardcoded. It's behavioural by design: how she talks and thinks, with no backstory or scripted roleplay.
@@ -180,7 +184,7 @@ tests/           the unit tests
 
 ## Limitations and what's next
 
-- **No long-term memory yet.** She forgets you between sessions. Memory is the next major step, so she can learn who you are over time.
+- **Memory is an initial implementation.** Local facts and conversations persist across sessions, but semantic retrieval, a diary and relationship summaries are still to come. See [memory controls and limits](docs/memory.md).
 - **She only speaks when spoken to.** Unprompted comments, with strict rules for when she may speak, are still to come.
 - **Her face and sitting need work.** On the headset she loses detail and shows little emotion, and sitting on real furniture still looks stiff.
 - **She can't see yet.** Answering questions about what you're looking at, through the headset's cameras, is planned.

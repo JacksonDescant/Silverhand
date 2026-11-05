@@ -7,7 +7,7 @@ It keeps the M1 conversation design instead of Pipecat's own context:
 - history exactly as sent.
 
 Each turn the model gets the conversation so far as text and their latest turn as audio (hearing.py keeps it), so
-it hears how they said it. The transcript only goes into history and the session log.
+it hears how they said it. The transcript also drives local memory retrieval and background learning.
 
 Tags are parsed out of what she writes (server/brain/tags.py), so her voice gets clean speech. Body, emotion and
 sound tags go on as TagCueFrame, marked with where they fall in her speech, for the body (server/voice/body.py).
@@ -29,7 +29,8 @@ History records what she actually said:
   a cat." ... "but my apartment's small"). Her reply is dropped and the two halves become one user message, and
   she hears both halves' audio.
 
-Every turn is written to the session log (server/voice/session_log.py).
+Every turn is written to the session log (server/voice/session_log.py). With persistent memory enabled, completed
+turns also queue a background write; relevant notes enter the next reply's dynamic context.
 """
 
 import asyncio
@@ -67,6 +68,8 @@ from server.voice import mlx_thread, omni
 from server.voice.body import TagCueFrame
 from server.voice.hearing import Hearing
 from server.voice.session_log import SessionLog, Turn
+from server.memory.session import MemorySession
+from server.memory.learning import forget_request
 
 ARRIVAL_NOTE = "they just got here"
 
@@ -89,11 +92,12 @@ def last_user_text(context) -> str:
 class BrainProcessor(FrameProcessor):
     def __init__(self, *, omni, hearing: Hearing, stable_prefix: str, keep_gpu_warm: bool = False,
                  body_context: Callable[[], tuple[dict[str, str], dict[str, str]]] | None = None,
-                 lips: Callable[[], object] | None = None, **kwargs):
+                 lips: Callable[[], object] | None = None, memory: MemorySession | None = None, **kwargs):
         super().__init__(**kwargs)
         self._omni, self._hearing = omni, hearing
         self._body_context = body_context  # room, where she is, where they are (server/body/world.py)
         self._lips = lips  # makes a speech.LipSections per reply, when the brain speaks for itself (qwen)
+        self._memory = memory
         self._convo = Conversation(stable_prefix)
         self._context = ChangedContext()
         self._keep_gpu_warm = keep_gpu_warm
@@ -125,8 +129,14 @@ class BrainProcessor(FrameProcessor):
         self._spoken = spoken
         self._interrupted = self._interrupted or interrupted
         if self._replying:
+            if self._memory:
+                self._memory.submit(self._replying.heard, spoken, interrupted)
             self.session.write(self._replying, spoken, interrupted)
             self._replying = None
+
+    async def close_memory(self) -> None:
+        if self._memory:
+            await self._memory.flush()
 
     def _commit_pending(self) -> None:
         if not self._pending:
@@ -210,8 +220,14 @@ class BrainProcessor(FrameProcessor):
         self._turn_audio = audio
 
         now = datetime.now()
+        memories = await self._memory.context(text) if self._memory else NO_MEMORIES
+        if self._memory and forget_request(text) is not None:
+            # Removed memory must not survive in earlier dynamic context blocks of this session.
+            self._convo.reset()
+            self._context.reset()
+            self._carry = None
         body_fields, body_keys = self._body_context() if self._body_context else ({}, {})
-        fields = self._context({"time": describe_time(now), "memories": NO_MEMORIES, **body_fields},
+        fields = self._context({"time": describe_time(now), "memories": memories, **body_fields},
                                keys={"time": part_of_day(now), **body_keys})
         fields.update(extra_fields or {})
         if self._carry:
@@ -223,6 +239,7 @@ class BrainProcessor(FrameProcessor):
             messages[-1] = {**messages[-1], "content": messages[-1]["content"].removesuffix(text).rstrip()}
         self._pending, self._reply = True, []
         turn, self._turn = self._turn, Turn()
+        turn.memory_search_ms = self._memory.last_search_ms if self._memory else None
         turn.heard, turn.llm_start = text or f"({fields.get('event', '')})", time.time()
         self.replying_to = turn.heard
         self._replying = turn

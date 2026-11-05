@@ -114,3 +114,14 @@ look fake. Denser cards and darkening the scalp under the hair fixed it.
 **Hands read as deformed from a single joint (2026-10-22).** Her thumbs "pushed in" made her hands look deformed,
 though only one joint per thumb was wrong: the relaxed pose borrowed from Mixamo retargeted past the thumb's range.
 *Lesson:* hands are read as a whole shape. A borrowed pose needs checking on this body, at this joint.
+
+**A completed command is not necessarily a completed movement (2026-11-05, simulator).** Sitting and standing
+reported success when the root finished sliding, while the body was still in its transition animation. A new
+command could arrive during that unfinished transition. Waiting for the settled animation state made the motor
+baseline pass without changing placement offsets. *Lesson:* measure the visible state, not just the movement
+command's timer.
+
+**Memory needs a way to correct and forget its evidence (2026-11-05).** Deleting a fact alone leaves the original
+conversation searchable. The first local memory implementation links facts to their source turns and removes
+those sources on deletion. *Lesson:* remembered details should be inspectable and retractable, including the
+route by which they were learned.

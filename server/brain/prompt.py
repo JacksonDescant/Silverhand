@@ -3,7 +3,7 @@
 - Stable prefix: persona/character.md (with HTML comments stripped) followed by standing_rules.md, with its
   {gestures} and {aimed} filled from her motion vocabulary (protocol/motions.yaml). It's built once per session and
   sent unchanged as the system message, so the persona's cache always hits it (server/voice/omni.py PrefixKV).
-- Dynamic context: a <context> block at the top of each user message (time now; memories, room and vision later).
+- Dynamic context: a <context> block at the top of each user message (time, retrieved memory and room state).
 - History keeps every message exactly as sent, so each prompt extends the previous one token for token.
 """
 
@@ -15,8 +15,7 @@ from server.body.motions import prompt_vocabulary
 
 RULES_PATH = Path(__file__).with_name("standing_rules.md")
 
-# Until long-term memory exists (M4), say so explicitly. Without this, the model assumes it has forgotten
-# things and plays along with made-up shared history ("thanks for the recipe you sent" -> "glad you liked it").
+# When persistent memory is disabled, say so explicitly rather than inventing shared history.
 NO_MEMORIES = "nothing. You don't remember anything from before this conversation."
 _HTML_COMMENT = re.compile(r"<!--.*?-->\s*", re.DOTALL)
 

@@ -49,12 +49,14 @@ omni:                                # the one model that hears them, writes her
     code_predictor_bits: 8           # it ships in bf16 and was 90% of each frame's time; 0 keeps it as shipped
 
 memory:
-  backend: mem0                      # local mode, no Docker
-  embedder_model: mlx-community/Qwen3-Embedding-0.6B-8bit
-  data_dir: data/mem0
+  enabled: true
+  backend: sqlite_fts                # PLAN M4 fallback: local facts + searchable episodes; no extra model
+  user_id: local-user                 # one explicit profile; change this for a different person
+  data_dir: data/                     # private storage root, retained for existing tooling
   companion_db: data/companion.db
   top_k: 6
   hot_path_budget_ms: 60
+  max_context_chars: 3000
 
 transport:                           # browser: SmallWebRTC + Pipecat's client in Chrome (echo cancellation). Headset: LiveKit
   host: 127.0.0.1                    # `make voice`: this Mac only. `make headset` binds 0.0.0.0 so the Quest can reach it

@@ -53,6 +53,8 @@ from server.voice.body import BodyBridge
 from server.voice.brain import BrainProcessor, GreetFrame
 from server.voice.hearing import Hearing, load_parakeet, parakeet_ears
 from server.voice.speech import LipSections, MiniCPMSpeech, SpokenCues
+from server.memory.session import MemorySession
+from server.memory.store import MemoryStore
 
 
 @lru_cache(maxsize=1)
@@ -154,10 +156,22 @@ def build_stages() -> VoiceStages:
     hearing = Hearing(**ears())
     world = WorldState()
     lips = cfg["senses"]["mouth"]
+    memory = None
+    if cfg["memory"].get("enabled", False):
+        try:
+            memory_cfg = cfg["memory"]
+            if memory_cfg["backend"] != "sqlite_fts":
+                raise ValueError("memory.backend must be sqlite_fts")
+            memory = MemorySession(MemoryStore(repo_path(memory_cfg["companion_db"]), memory_cfg["user_id"]),
+                                   top_k=memory_cfg["top_k"], budget_ms=memory_cfg["hot_path_budget_ms"],
+                                   max_chars=memory_cfg["max_context_chars"])
+        except Exception:
+            logger.exception("persistent memory could not start; continuing without saved memory")
     brain = BrainProcessor(omni=omni.load(which), hearing=hearing,
                            stable_prefix=load_stable_prefix(repo_path(cfg["persona"]["character_file"])),
                            keep_gpu_warm=cfg["voice"]["keep_gpu_warm"], body_context=world.context,
-                           lips=(lambda: LipSections(load_lips(), lips["fps"], lips["lead"])) if load_lips() else None)
+                           lips=(lambda: LipSections(load_lips(), lips["fps"], lips["lead"])) if load_lips() else None,
+                           memory=memory)
     body = BodyBridge(world=world, cfg=cfg["body"], log_path=brain.session.path.with_suffix(".body.jsonl"))
     speech = speech_stage(lambda: brain.replying_to) if which == "minicpm" else \
         SpokenCues(chars_per_second=omni.CHARS_PER_FRAME / 0.08)  # a talker frame is 80 ms
@@ -221,7 +235,10 @@ async def bot(runner_args: RunnerArguments):
     logger.info(f"session log: {stages.brain.session.path}")
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
-    await runner.run()
+    try:
+        await runner.run()
+    finally:
+        await stages.brain.close_memory()
 
 
 def lan_ip() -> str:

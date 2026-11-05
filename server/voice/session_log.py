@@ -36,12 +36,14 @@ class Turn:
     llm_first_token: float | None = None
     bot_started: float | None = None
     brain: dict = field(default_factory=dict)  # model name, prompt/cached tokens, prefill and first-audio times
+    memory_search_ms: float | None = None
 
     def stages_ms(self) -> dict[str, float]:
         def span(a: float | None, b: float | None) -> float | None:
             return (b - a) * 1000 if a is not None and b is not None else None
 
         stages = {
+            "memory_search": self.memory_search_ms,
             "voice_to_voice": span(self.user_stopped, self.bot_started),
             "endpointing": span(self.user_stopped, self.released),  # VAD wait + Smart Turn + hearing
             "brain_ttft": span(self.llm_start, self.llm_first_token),

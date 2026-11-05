@@ -153,3 +153,10 @@ bench:  ## p50/p90 latency per pipeline stage
 
 test:
 	uv run pytest -q
+
+.PHONY: memory-list memory-smoke
+memory-list:  ## inspect the active profile's locally saved facts
+	uv run python -m server.memory.cli list
+
+memory-smoke:  ## synthetic cross-session persistence/correction/forgetting checks and retrieval timings; no models
+	uv run python -m scripts.memory_smoke
