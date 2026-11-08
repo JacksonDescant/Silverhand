@@ -165,7 +165,8 @@ def build_stages(*, memory_user: str | None = None) -> VoiceStages:
             memory = MemorySession(MemoryStore(repo_path(memory_cfg["companion_db"]),
                                               memory_user or os.environ.get("SILVERHAND_MEMORY_USER", memory_cfg["user_id"])),
                                    top_k=memory_cfg["top_k"], budget_ms=memory_cfg["hot_path_budget_ms"],
-                                   max_chars=memory_cfg["max_context_chars"])
+                                   max_chars=memory_cfg["max_context_chars"],
+                                   factual_temperature=memory_cfg.get("factual_temperature", 0.2))
         except Exception:
             logger.exception("persistent memory could not start; continuing without saved memory")
     brain = BrainProcessor(omni=omni.load(which), hearing=hearing,

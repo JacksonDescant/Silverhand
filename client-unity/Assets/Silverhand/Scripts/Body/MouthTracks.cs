@@ -54,6 +54,7 @@ namespace Silverhand.Body
         bool _learning;  // nothing since this reply's start has pulled a track in step yet
         double _startLate = 0.05;  // how much later a reply's first sound is heard than it is in its chunk
         double _lastEnd = double.NegativeInfinity;  // when the last track to play ended
+        double _replySince = double.NegativeInfinity;
         int _received, _countedFrom;
 
         public int Received => _received - _countedFrom;  // tracks, since ResetCounts
@@ -155,10 +156,18 @@ namespace Silverhand.Body
                 {
                     // A reply's first chunk (or one whose chunk before never played): at the first sound heard since
                     // the last track ended, if that's recent enough to be this chunk's.
-                    var first = _heard.FindIndex(h => h > _lastEnd && h > now - track.Duration);
+                    var since = double.IsNegativeInfinity(_replySince) ? now - track.Duration : _replySince;
+                    var first = _heard.FindIndex(h => h > _lastEnd && h >= since);
                     if (first < 0)
                         return;
                     anchor = _heard[first] - _startLate - track.FirstOnset;
+                    if (now >= anchor + track.Duration)
+                    {
+                        // Late first section: keep its real end so following sections retain the correct clock.
+                        _pending.Dequeue();
+                        _lastEnd = anchor + track.Duration;
+                        continue;
+                    }
                 }
                 _pending.Dequeue();
                 _active = track;
@@ -201,6 +210,17 @@ namespace Silverhand.Body
             _active = null;
             _heard.Clear();
             _lastEnd = double.NegativeInfinity;
+            _replySince = double.NegativeInfinity;
+        }
+
+        /// <summary>A new reply started. Retain its first sound even when its first mouth section arrives late.</summary>
+        public void Begin(double now)
+        {
+            // Audio and reliable data can arrive in either order. Keep a small look-back for already-heard audio.
+            var recent = _heard.FindAll(h => h >= now - Resync);
+            Clear();
+            _heard.AddRange(recent);
+            _replySince = now - Resync;
         }
 
         /// <summary>For replaying captured sessions (Editor/MouthTiming.cs): which track is playing (its number in the

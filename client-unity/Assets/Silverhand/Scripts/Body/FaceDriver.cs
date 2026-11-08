@@ -152,6 +152,9 @@ namespace Silverhand.Body
                 case Mouth mouth:
                     _mouth.Add(mouth, AudioSettings.dspTime);
                     return;
+                case SpeakingState { State: SpeakingStateState.Started }:
+                    _mouth.Begin(AudioSettings.dspTime);
+                    return;
                 case SpeakingState { State: SpeakingStateState.Interrupted }:
                     _mouth.Clear();
                     return;

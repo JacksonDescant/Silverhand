@@ -108,3 +108,11 @@ The combined recorded-speech test completed real Unity walk/sit/stand actions du
 an interruption signal after approximately 421 ms. The interrupted capture's lip replay scored substantially
 worse than the earlier uninterrupted capture. Keep the previous buffer and lip-lead defaults pending diagnosis.
 See [the full results, reproducible probe and unresolved lip-timing issue](seated-fit-and-session-validation.md).
+
+## Lip scheduling follow-up — 2026-11-08
+
+The candidate uses bounded mouth-update intervals, a rolling recognition context and late-first-section recovery
+at the client. A fixed-waveform scheduler stress test improved in-time source-clock coverage from 21.9% to 86.1%
+under explicitly modeled timing. This is not a live XR or Quest performance claim. The original recorded XR
+capture still fails under its old server-delivery timing; a fresh capture with both changes is needed.
+See [the complete measurements and failed/limited trials](refinement-2026-11-08.md).

@@ -266,14 +266,20 @@ class MiniCPMSpeech(TTSService):
             logger.error(f"{self} speech failed: {e}")
             yield ErrorFrame(error=f"speech failed: {e}")
         finally:
+            if lips:
+                await lips.close()
             await self.stop_ttfb_metrics()
 
 
 class LipSections:
-    """A chunk's lips (mouth.section), worked out off the event loop while its audio is still being made, so they
-    reach the headset before it plays that far: once FIRST_SECTION of audio is made, again each time the audio made
-    has doubled since the last section, and the rest once it's complete (5 recogniser runs for a 12 s chunk, ~1 s of
-    CPU). The first section carries the chunk's `gap`; the rest follow on with none."""
+    """Incremental mouth sections with bounded scheduling delay and two seconds of recognition left context.
+
+    Doubling recognition intervals left long replies' lips waiting many seconds. Check again after 0.6 s of new
+    generated audio, coalescing while one CPU job is running. The first section carries `gap`; later ones do not.
+    """
+
+    INTERVAL = 0.6
+    LEFT_CONTEXT = 2.0
 
     def __init__(self, recogniser: mouth.Recogniser, fps: float, lead: float):
         self._recogniser, self._fps, self._lead = recogniser, fps, lead
@@ -283,18 +289,19 @@ class LipSections:
         self._count = 0
         self._last: np.ndarray | None = None  # the last frame sent
         self._task: asyncio.Task | None = None
+        self._closed = False
 
     def made(self, voiced: bytearray) -> None:
         """The chunk's audio so far: starts working out the next section if it's due and none is underway."""
         made = len(voiced) / 2 / minicpm.SAMPLE_RATE
-        if self._task is None and made >= max(mouth.FIRST_SECTION, 2 * self._at) and \
+        if not self._closed and self._task is None and made >= max(mouth.FIRST_SECTION, self._at + self.INTERVAL) and \
                 made - mouth.SETTLE > self._sent / self._fps:
             self._at = made
             self._task = asyncio.create_task(self._section(bytes(voiced), final=False))
 
     def ready(self) -> list[dict]:
         """The section just worked out, if there is one."""
-        if self._task is None or not self._task.done():
+        if self._closed or self._task is None or not self._task.done():
             return []
         task, self._task = self._task, None
         return [m] if (m := task.result()) is not None else []
@@ -302,6 +309,8 @@ class LipSections:
     async def finish(self, voiced: bytearray) -> list[dict]:
         """The chunk's audio is complete: the section underway, then the rest."""
         messages = []
+        if self._closed:
+            return messages
         if self._task is not None:
             task, self._task = self._task, None
             if (m := await task) is not None:
@@ -310,13 +319,26 @@ class LipSections:
             messages.append(m)
         return messages
 
+    async def close(self) -> None:
+        """Discard an interrupted reply's pending result. An already-running CPU call may finish in its thread."""
+        self._closed = True
+        if self._task is not None:
+            task, self._task = self._task, None
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def _section(self, pcm: bytes, final: bool) -> dict | None:
         audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768
-        found = await asyncio.to_thread(mouth.section, self._recogniser, audio, minicpm.SAMPLE_RATE, self._sent,
+        offset = max(0, self._sent - round(self.LEFT_CONTEXT * self._fps))
+        start = round(offset / self._fps * minicpm.SAMPLE_RATE)
+        found = await asyncio.to_thread(mouth.section, self._recogniser, audio[start:], minicpm.SAMPLE_RATE, self._sent - offset,
                                         self._fps, self._lead, final)
         if found is None:
             return None
-        track, self._sent = found
+        track, end = found
+        if self._closed:
+            return None
+        self._sent = offset + end
         weights = track.weights if self._last is None else mouth.ease_in(track.weights, self._last)
         self._last = weights[-1]
         message = to_wire(Mouth(fps=track.fps, onsets=track.onsets, shapes=mouth.SHAPES,

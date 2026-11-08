@@ -24,6 +24,7 @@ namespace Silverhand.Editor
 
         public static void Run()
         {
+            ValidateLateStart();
             var dir = Environment.GetEnvironmentVariable("SILVERHAND_MOUTH_CAPTURE_DIR") ??
                 Path.GetFullPath(Path.Combine("..", "data", "body-smoke", "capture"));
             var capture = JObject.Parse(File.ReadAllText(Path.Combine(dir, "capture.json")));
@@ -70,6 +71,8 @@ namespace Silverhand.Editor
                     }
                     else if (message is SpeakingState { State: SpeakingStateState.Interrupted })
                         tracks.Clear();
+                    else if (message is SpeakingState { State: SpeakingStateState.Started })
+                        tracks.Begin(now);
                 }
             }
 
@@ -119,6 +122,32 @@ namespace Silverhand.Editor
             File.WriteAllText(Path.Combine(dir, "timing.json"), result.ToString(Newtonsoft.Json.Formatting.None));
             Debug.Log($"[Silverhand] mouth timing: {onsets.Count} onsets heard, {received.Count} tracks, " +
                       $"{ticks.Count(t => (int)t[1] >= 0)} of {ticks.Count} ticks on a track -> {dir}/timing.json");
+        }
+
+        static void ValidateLateStart()
+        {
+            Mouth Section(int frames, int section) => new Mouth
+            {
+                Fps = 50, Shapes = new List<string> { "jawOpen" },
+                Frames = Convert.ToBase64String(new byte[frames]), Onsets = new List<float> { 0.1f },
+                Gap = section == 0 ? -1 : 0, Section = section,
+            };
+            var tracks = new MouthTracks();
+            tracks.Begin(0.2);
+            tracks.Onset(0.3);
+            tracks.Add(Section(30, 0), 0.95); // first 0.6 s has already played
+            tracks.Sample(0.95, (_, _) => { });
+            tracks.Add(Section(50, 1), 1.1);
+            if (!tracks.Sample(1.1, (_, _) => { }) || tracks.Playing(1.1, out var at) != 1 || Math.Abs(at - 0.35) > 0.001)
+                throw new Exception("Late first mouth section lost the reply's original onset.");
+            tracks.Clear();
+            tracks.Begin(4);
+            tracks.Onset(4.1);
+            tracks.Add(Section(50, 0), 4.2);
+            tracks.Sample(4.2, (_, _) => { });
+            if (tracks.Playing(4.2, out at) != 2 || Math.Abs(at - 0.25) > 0.001)
+                throw new Exception("Interrupted mouth track leaked into the next reply.");
+            Debug.Log("[Silverhand] mouth regression checks: late-start chain and interrupted-reply reset passed");
         }
     }
 }

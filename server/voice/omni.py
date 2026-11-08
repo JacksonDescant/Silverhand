@@ -322,7 +322,8 @@ class QwenOmni:
         inputs, _ = prepare_omni_inputs(self._processor, [*conversation, {"role": "user", "content": parts}])
         return inputs
 
-    def _think(self, messages: list[dict], audio: np.ndarray | None) -> Thinking:
+    def _think(self, messages: list[dict], audio: np.ndarray | None, *, temperature: float | None = None,
+               response_text: str | None = None) -> Thinking:
         """The thinker reads the prompt (their audio included), keeping the talker's layer of hidden states, and
         writes its first token."""
         from mlx_vlm.sample_utils import make_sampler
@@ -344,27 +345,32 @@ class QwenOmni:
                                                                    cache=c, **lm_kwargs))
         out = thinker_lm(ids[:, cut:], inputs_embeds=embeds[:, cut:], cache=cache, output_hidden_state_idx=accept,
                          **lm_kwargs)  # the full prompt's position ids are sliced at the cache's offset
-        sample = make_sampler(temp=self._temperature, top_p=self._top_p)
-        written: list[int] = [int(sample(out.logits[:, -1, :]).item())]
+        sample = make_sampler(temp=self._temperature if temperature is None else temperature, top_p=self._top_p)
+        # Control acknowledgements use known text, while the normal talker still generates their voice.
+        fixed = None
+        if response_text is not None:
+            fixed = self._processor.tokenizer.encode(response_text, add_special_tokens=False) + [QWEN_EOS]
+        written: list[int] = [fixed[0] if fixed is not None else int(sample(out.logits[:, -1, :]).item())]
 
         def write() -> None:
             """The thinker's next token (written[-1] went in last)."""
             step = thinker_lm(mx.array([[written[-1]]]), cache=cache, output_hidden_state_idx=accept, **step_kwargs)
-            written.append(int(sample(step.logits[:, -1, :]).item()))
+            written.append(fixed[len(written)] if fixed is not None else int(sample(step.logits[:, -1, :]).item()))
 
         def done() -> bool:
             return written[-1] == QWEN_EOS or len(written) >= self._max_tokens
 
         return Thinking(ids, cut, out, written, write, done, round((time.perf_counter() - start) * 1000))
 
-    def write(self, messages: list[dict]) -> str:
+    def write(self, messages: list[dict], *, temperature: float | None = None) -> str:
         """Her reply as text only, without the talker (scripts/persona_check.py)."""
-        thinking = self._think(messages, None)
+        thinking = self._think(messages, None, temperature=temperature)
         while not thinking.done():
             thinking.write()
         return self._text(thinking.written, QWEN_EOS)
 
-    def reply(self, messages: list[dict], audio: np.ndarray | None) -> Iterator[Said | Voiced]:
+    def reply(self, messages: list[dict], audio: np.ndarray | None, *, temperature: float | None = None,
+              response_text: str | None = None) -> Iterator[Said | Voiced]:
         """Her raw text as she writes it (Said, for the brain stage's tags and history), and her voice with the words
         in it (Voiced)."""
         from mlx_vlm.models import cache as kv_cache
@@ -372,7 +378,7 @@ class QwenOmni:
         model, cfg = self._model, self._model.config
         talker, thinker_lm = model.talker, model.thinker.language_model
         start = time.perf_counter()
-        thinking = self._think(messages, audio)
+        thinking = self._think(messages, audio, temperature=temperature, response_text=response_text)
         ids, cut, out, written, write, done = (thinking.ids, thinking.cut, thinking.out, thinking.written,
                                                thinking.write, thinking.done)
         prefill_ms = thinking.prefill_ms

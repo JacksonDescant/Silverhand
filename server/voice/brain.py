@@ -235,7 +235,8 @@ class BrainProcessor(FrameProcessor):
             text, fields, self._carry = f"{carried_text} {text}".strip(), {**carried_fields, **fields}, None
         self._pending_user = (text, fields)
         messages = self._convo.prepare(text, fields)
-        if audio is not None:  # the model hears them; the transcript is only kept for history
+        factual = self._memory is not None and self._memory.prefer_factual_sampling
+        if audio is not None and not factual:  # factual turns retain exact recognized words alongside the audio
             messages[-1] = {**messages[-1], "content": messages[-1]["content"].removesuffix(text).rstrip()}
         self._pending, self._reply = True, []
         turn, self._turn = self._turn, Turn()
@@ -244,8 +245,20 @@ class BrainProcessor(FrameProcessor):
         self.replying_to = turn.heard
         self._replying = turn
 
-        replies = self._omni.reply(messages, audio)
         voiced = isinstance(self._omni, omni.QwenOmni)
+        sampling = {}
+        if voiced and factual:
+            sampling["temperature"] = self._memory.factual_temperature
+        confirmation = None
+        if self._memory and forget_request(text) is not None:
+            confirmation = ("Okay, I've cleared those saved memories." if self._memory.deletion_completed else
+                            "I couldn't delete that memory. Please try again.")
+        if voiced and confirmation is not None:
+            sampling["response_text"] = confirmation
+        if confirmation is not None and not voiced:
+            replies = iter([omni.Said(confirmation)])
+        else:
+            replies = self._omni.reply(messages, audio, **sampling)
         lips = self._lips() if voiced and self._lips else None
         parser, self._reply_chars = TagParser(), 0
         said = bytearray()  # her voice so far this reply, for her lips
@@ -281,6 +294,8 @@ class BrainProcessor(FrameProcessor):
             mlx_thread.executor().submit(replies.close)  # after the step in progress
             raise
         finally:
+            if lips:
+                await lips.close()
             if voiced:
                 await self.push_frame(TTSStoppedFrame())
             await self.push_frame(LLMFullResponseEndFrame())

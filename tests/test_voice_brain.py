@@ -15,9 +15,10 @@ class FakeOmni:
     def __init__(self, events=()):
         self.events, self.calls, self.stats = list(events), [], {"prefill_ms": 1}
 
-    def reply(self, messages, audio):
+    def reply(self, messages, audio, *, temperature=None, response_text=None):
+        self.requested_temperatures = [*getattr(self, "requested_temperatures", []), temperature]
         self.calls.append((messages, audio))
-        yield from self.events
+        yield from ([omni.Said(response_text)] if response_text is not None else self.events)
 
 
 def brain(model=None, hearing=None, lips=None) -> BrainProcessor:
@@ -94,6 +95,9 @@ class FakeLips:
     async def finish(self, voiced):
         return [{"type": "mouth", "section": 1}]
 
+    async def close(self):
+        self.closed = True
+
 
 def test_a_voiced_reply_goes_out_as_audio_with_its_words_and_lips(monkeypatch):
     voice = np.full(2400, 0.5, np.float32)
@@ -106,6 +110,7 @@ def test_a_voiced_reply_goes_out_as_audio_with_its_words_and_lips(monkeypatch):
     assert lips.made_bytes == 2 * 2 * 2400
     mouths = [f.message["section"] for f in pushed if isinstance(f, OutputTransportMessageUrgentFrame)]
     assert mouths == [0, 0, 1]
+    assert lips.closed
 
 
 class FakeOmniVoiced(FakeOmni, omni.QwenOmni):
@@ -182,3 +187,27 @@ def test_with_qwen_her_tags_are_cued_but_her_words_come_with_her_voice(monkeypat
     assert [f.offset for f in pushed if isinstance(f, TagCueFrame)] == [len("Fine. ")]
     assert not [f for f in pushed if isinstance(f, LLMTextFrame)]  # MiniCPMSpeech isn't there to voice them
     assert [f.text for f in pushed if isinstance(f, TTSTextFrame)] == ["Fine.", "Whatever."]
+
+
+def test_memory_sampling_is_per_turn_and_does_not_change_model_default(tmp_path):
+    from types import SimpleNamespace
+    from server.memory.session import MemorySession
+    from server.memory.store import MemoryStore
+
+    async def run():
+        store = MemoryStore(tmp_path / 'memory.db', 'synthetic')
+        store.record('A', 'one', 'I like hiking.', 'Okay.')
+        model = FakeOmniVoiced([])
+        model._temperature = .7
+        processor = BrainProcessor(omni=model, hearing=SimpleNamespace(take_audio=lambda: np.zeros(1600, np.float32)), stable_prefix='prefix',
+                                   memory=MemorySession(store, budget_ms=500))
+        async def nothing(*args, **kwargs):
+            pass
+        processor.push_frame = nothing
+        await processor._respond('Do I enjoy hiking?')
+        await processor._respond('How do stars form?')
+        assert model.requested_temperatures == [.2, None]
+        assert model._temperature == .7
+        assert model.calls[0][0][-1]['content'].endswith('Do I enjoy hiking?')
+        assert 'How do stars form?' not in model.calls[1][0][-1]['content']
+    asyncio.run(run())

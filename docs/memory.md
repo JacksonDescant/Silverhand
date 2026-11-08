@@ -100,3 +100,19 @@ details. Recall context now omits historical assistant answers and gives current
 Spoken “Actually” / “Correction” prefixes are recognized by the conservative fact parser. Topic forgetting now
 covers all matches rather than one 20-record page, including superseded sources and matching recall episodes.
 See [the detailed evidence and open issues](seated-fit-and-session-validation.md).
+
+### Factual-reply refinement — 2026-11-08
+
+Corrections now mask the stale saved value before the acknowledgement is generated, without persisting the new
+statement early or presenting a first-time detail as shared history. Historical questions are labeled separately.
+Qwen uses the configurable `memory.factual_temperature` (0.2) for fact updates/retrieval and completed deletion;
+ordinary conversation retains `omni.temperature` (0.7), with no shared-model default mutation. Prompt guidance
+now distinguishes unknown information from a negative fact and requires truthful deletion confirmation.
+These changes reduce some observed failures; they do not guarantee hallucination-free conversation. See
+[the controlled tests, voice results and remaining limits](refinement-2026-11-08.md).
+
+Factual voice turns also retain the recognized transcript beside the audio. Deletion acknowledgements use known
+success/failure text based on the completed store operation, voiced through the usual speech path, rather than
+letting the model verbally refuse a deletion that already happened. The isolated six-reconnect repeat passed
+all eight checks; a focused reply recording was independently transcribed as “Okay, I've cleared those saved
+memories.” Free-form replies still sometimes invent prior details and need further work.

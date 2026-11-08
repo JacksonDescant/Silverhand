@@ -58,9 +58,32 @@ def test_forgetting_clears_recalled_blocks_from_current_prompt_history(tmp_path)
         brain.assistant_turn_stopped("Austin.", False)
         await brain.close_memory()
         await brain._respond("Forget everything.")
-        prompt = str(model.calls[-1])
+        prompt = str(brain._pending_user)
         assert "Austin" not in prompt
         assert "deletion has completed" in prompt
         assert store.list() == [] and store.list("episodes") == []
         assert brain._convo.stable_prefix == "unchanged persona"
     asyncio.run(run())
+
+
+def test_deletion_confirmation_comes_from_actual_control_result(tmp_path):
+    async def run(fail):
+        from pipecat.frames.frames import LLMTextFrame
+        store = MemoryStore(tmp_path / ('failed.db' if fail else 'success.db'))
+        store.record('A', 'one', 'I like hiking.', 'Okay.')
+        if fail:
+            def broken(_):
+                raise OSError('synthetic deletion failure')
+            store.forget = broken
+        brain, model = processor(store)
+        pushed = []
+        async def capture(frame, *args, **kwargs):
+            pushed.append(frame)
+        brain.push_frame = capture
+        await brain._respond('Forget hiking.')
+        spoken = ''.join(f.text for f in pushed if isinstance(f, LLMTextFrame))
+        assert ('couldn\'t delete' in spoken) if fail else ('cleared those saved memories' in spoken)
+        assert not model.calls  # the language model cannot refuse a completed control operation
+        assert bool(store.list()) == fail
+    asyncio.run(run(False))
+    asyncio.run(run(True))

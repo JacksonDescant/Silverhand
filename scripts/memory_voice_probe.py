@@ -17,6 +17,7 @@ import time
 import uuid
 
 import httpx
+import numpy as np
 import soundfile as sf
 import soxr
 
@@ -38,7 +39,7 @@ def snapshot(store):
     return {"facts": store.list(), "hiking_search": store.search("hiking")}
 
 
-async def phase(name, line, clip, store):
+async def phase(name, line, clip, store, directory):
     before = snapshot(store)
     sessions = repo_path("data/sessions")
     old = set(sessions.glob("*.jsonl"))
@@ -46,6 +47,7 @@ async def phase(name, line, clip, store):
     response.raise_for_status()
     session = response.json()
     headset = FakeHeadset()
+    headset.capture = []
     try:
         joined = time.perf_counter()
         await headset.connect(session["url"], session["token"])
@@ -54,6 +56,9 @@ async def phase(name, line, clip, store):
         first, _ = await headset.silence_until_reply_ends(ended)
     finally:
         await headset.close()
+    # Keep only synthetic reply audio after this input ended, excluding the greeting, for independent listening/ASR.
+    pcm = b''.join(data for at, data in headset.capture if at >= ended)
+    sf.write(directory / (name + '-reply.wav'), np.frombuffer(pcm, dtype=np.int16), 24000, subtype='PCM_16')
     # The server flushes asynchronous memory writes while closing the transport session.
     await asyncio.sleep(0.5)
     created = [p for p in set(sessions.glob("*.jsonl")) - old if not p.name.endswith(".body.jsonl")]
@@ -70,9 +75,9 @@ async def phase(name, line, clip, store):
             "before": before, "after": snapshot(store), "turns": turns}
 
 
-async def run(out, store):
+async def run(out, store, phases=PHASES):
     rows = []
-    for name, line in PHASES:
+    for name, line in phases:
         wav = out / (name + ".wav")
         if not wav.exists():
             aiff = out / (name + ".aiff")
@@ -83,7 +88,7 @@ async def run(out, store):
         if rate != IN_RATE or clip.ndim != 1:
             raise ValueError("Memory probe fixtures must be mono 16 kHz")
         print(f"Fresh session: {name}", flush=True)
-        rows.append(await phase(name, line, clip, store))
+        rows.append(await phase(name, line, clip, store, out))
         (out / "phases.json").write_text(json.dumps(rows, indent=2))
     return rows
 
@@ -91,6 +96,7 @@ async def run(out, store):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("data/memory-voice-probe"))
+    parser.add_argument("--deletion-only", action="store_true", help="One focused deletion/voice check on a seeded synthetic profile")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     with socket.socket() as sock:
@@ -100,6 +106,8 @@ def main():
     profile = "memory-reconnect-" + uuid.uuid4().hex[:12] + "-synthetic"
     store = MemoryStore(repo_path(cfg["memory"]["companion_db"]), profile)
     assert not store.list() and not store.list("episodes")
+    if args.deletion_only:
+        store.record('probe-setup', 'one', 'I enjoy hiking.', 'Okay.')
     real_store = MemoryStore(repo_path(cfg["memory"]["companion_db"]), cfg["memory"]["user_id"])
     digest = lambda: hashlib.sha256(json.dumps(real_store.export(), sort_keys=True).encode()).hexdigest()
     real_before = digest()
@@ -121,7 +129,7 @@ def main():
                 if time.monotonic() > deadline:
                     raise TimeoutError("Memory test bot did not become ready")
                 time.sleep(0.5)
-            rows = asyncio.run(run(args.output, store))
+            rows = asyncio.run(run(args.output, store, [p for p in PHASES if p[0] == 'forget'] if args.deletion_only else PHASES))
         finally:
             bot.terminate()
             bot.wait(timeout=30)
@@ -129,6 +137,10 @@ def main():
     texts = lambda name: [f["text"] for f in by_name[name]["after"]["facts"]]
     empty = lambda result: not result["facts"] and not result["episodes"]
     checks = {
+        'forget_removed_sources': empty(by_name['forget']['after']['hiking_search']),
+        'audio_reply': by_name['forget']['audio_reply'],
+        'real_user_profile_unchanged': digest() == real_before,
+    } if args.deletion_only else {
         "learned_positive": "The user likes hiking." in texts("learn"),
         "new_session_retrieved_positive": any(f["text"] == "The user likes hiking." for f in by_name["recall_positive"]["before"]["hiking_search"]["facts"]),
         "corrected_preference": "The user dislikes hiking." in texts("correct") and "The user likes hiking." not in texts("correct"),

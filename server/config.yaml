@@ -57,6 +57,7 @@ memory:
   top_k: 6
   hot_path_budget_ms: 60
   max_context_chars: 3000
+  factual_temperature: 0.2           # Qwen turns with explicit fact updates or retrieved facts; ordinary chat stays at 0.7
 
 transport:                           # browser: SmallWebRTC + Pipecat's client in Chrome (echo cancellation). Headset: LiveKit
   host: 127.0.0.1                    # `make voice`: this Mac only. `make headset` binds 0.0.0.0 so the Quest can reach it
