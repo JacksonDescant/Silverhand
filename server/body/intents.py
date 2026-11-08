@@ -9,9 +9,10 @@ or look it is.
 """
 
 import itertools
+import re
 
 from server.body.motions import Motion, find_motion
-from server.body.world import WorldState
+from server.body.world import SEATS, WorldState
 from server.brain.tags import Body, Emotion, Vocal
 from server.protocol.messages import Emotion as EmotionMessage
 from server.protocol.messages import Intent, Target
@@ -30,6 +31,9 @@ def next_id(prefix: str) -> str:
 
 
 def _target(world: WorldState, name: str) -> Target | None:
+    # Qwen emitted these wrappers in a live session despite the documented tag syntax. They name a target,
+    # not a new anchor. Strip only the explicit wrapper; the resolved ID must still exist in the room.
+    name = re.sub(r"^target\s*[:=]\s*", "", name.strip(), flags=re.I).strip()
     if name in USER_WORDS:
         return Target(kind="user")
     anchor = world.find(name)
@@ -70,6 +74,8 @@ def from_tag(event: Body | Emotion | Vocal, world: WorldState,
                 return None, f"can't {action} the user"
             return Intent(id=next_id("b"), layer="locomotion", action="walk_to", target=target, source="brain"), ""
         body = world.body
+        if action == "sit_on" and not world.anchors[target.anchor].seats and world.anchors[target.anchor].label not in SEATS:
+            return None, f"{target.anchor} has no reported seat"
         if body and body.anchor == target.anchor and body.posture == {"sit_on": "sitting", "lean_on": "leaning"}.get(action):
             return None, f"already {body.posture} on {target.anchor}"
         return Intent(id=next_id("b"), layer="locomotion", action=action, target=target, source="brain"), ""

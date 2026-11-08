@@ -30,7 +30,7 @@ LINES = {
 }
 
 
-def serve():
+def serve(port=7863):
     """Subprocess bootstrap; instrumentation and the legacy implementation never affect a normal bot launch."""
     import runpy
     from server.voice import mouth
@@ -79,7 +79,7 @@ def serve():
             (directory / (self.identifier + '.pcm')).write_bytes(self.latest)
 
     speech.LipSections = Traced
-    sys.argv = ['server.voice.bot', '--headset', '--host', '127.0.0.1', '--port', '7863']
+    sys.argv = ['server.voice.bot', '--headset', '--host', '127.0.0.1', '--port', str(port)]
     runpy.run_module('server.voice.bot', run_name='__main__', alter_sys=True)
 
 

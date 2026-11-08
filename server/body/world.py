@@ -13,7 +13,9 @@ from server.protocol.messages import Anchor, BodyState, HeadPose, Hello, Room, V
 STRUCTURAL = {"floor", "ceiling", "wall_face", "invisible_wall_face", "inner_wall_face", "global_mesh"}
 SEATS = {"couch", "chair", "bed"}
 # How a label reads in her context: "door_frame_1 (door)".
-LABEL_WORDS = {"door_frame": "door", "window_frame": "window", "wall_art": "picture on the wall", "screen": "screen"}
+LABEL_WORDS = {"door_frame": "door", "window_frame": "window", "wall_art": "picture on the wall", "screen": "screen/TV",
+               "floor": "floor; look target", "other": "unlabelled object; identity unknown"}
+LABEL_ALIASES = {"tv": "screen", "television": "screen", "display": "screen", "sofa": "couch"}
 SITTING_HEAD_RATIO = 0.75  # head below this share of their standing height: sitting
 
 
@@ -111,10 +113,11 @@ class WorldState:
         word, _, index = name.rpartition("_")
         if not (word and index.isdigit()):
             word, index = name, ""
+        word = LABEL_ALIASES.get(word, word)
         labels = {word} | {label for label, spoken in LABEL_WORDS.items() if spoken.replace(" ", "_") == word}
         if index:
             return next((self.anchors[f"{label}_{index}"] for label in labels if f"{label}_{index}" in self.anchors), None)
-        kind = [a for a in self.anchors.values() if a.label in labels and a.label not in STRUCTURAL]
+        kind = [a for a in self.anchors.values() if a.label in labels and (a.label not in STRUCTURAL or a.label == "floor")]
         near = self.body.position if self.body else self.head.head_position if self.head else None
         if not kind or near is None:
             return kind[0] if kind else None
@@ -123,7 +126,7 @@ class WorldState:
     # Her context block (protocol/README.md, "Body context")
 
     def describe_room(self) -> str:
-        things = [a for a in self.anchors.values() if a.label not in STRUCTURAL]
+        things = [a for a in self.anchors.values() if a.label not in STRUCTURAL or a.label == "floor"]
         return ", ".join(f"{a.id} ({LABEL_WORDS.get(a.label, a.label.replace('_', ' '))})" for a in things)
 
     def describe_you(self) -> tuple[str, str]:
