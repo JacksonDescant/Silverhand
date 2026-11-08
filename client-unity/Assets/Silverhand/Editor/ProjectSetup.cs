@@ -24,6 +24,17 @@ namespace Silverhand.Editor
         const string SettingsDir = "Assets/Silverhand/Settings";
         const string XRDir = "Assets/XR";
 
+        [MenuItem("Silverhand/Use Android SDK from Environment")]
+        public static void ConfigureAndroidSdk()
+        {
+            var root = Environment.GetEnvironmentVariable("ANDROID_SDK_ROOT");
+            if (string.IsNullOrEmpty(root) || !File.Exists(Path.Combine(root, "platform-tools", "adb")))
+                throw new InvalidOperationException("Set ANDROID_SDK_ROOT to an SDK containing platform-tools/adb before launching Unity.");
+            EditorPrefs.SetString("AndroidSdkRoot", Path.GetFullPath(root));
+            EditorPrefs.SetBool("SdkUseEmbedded", false);
+            Debug.Log("[Silverhand] external Android SDK selected for this Mac. Quest builds also require Android Build Support, SDK platforms, build tools, NDK and JDK.");
+        }
+
         [MenuItem("Silverhand/Configure Project for Quest")]
         public static void Configure()
         {

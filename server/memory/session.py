@@ -25,6 +25,7 @@ class MemorySession:
         self.factual_temperature = factual_temperature
         self.prefer_factual_sampling = False
         self.deletion_completed = False
+        self.archive_failed = False
 
     def submit(self, heard: str, said: str, interrupted: bool = False):
         task = asyncio.create_task(self._record(heard, said, interrupted))
@@ -36,6 +37,7 @@ class MemorySession:
             async with self._lock:
                 await asyncio.to_thread(self.store.record, self.session_id, uuid.uuid4().hex, heard, said, interrupted)
         except Exception:
+            self.archive_failed = True
             logger.exception("memory write failed; conversation continues")
 
     async def context(self, text: str) -> str:
@@ -92,3 +94,4 @@ class MemorySession:
     async def flush(self):
         while self._writes:
             await asyncio.gather(*tuple(self._writes))
+        return not self.archive_failed

@@ -22,8 +22,8 @@ class Motion(BaseModel):
     """One motion. Times are seconds; clip_start..clip_end are shares (0..1) of the clip."""
 
     name: str
-    source: Literal["bone", "clip"]
-    mask: Literal["head", "shoulders", "right_arm"]
+    source: Literal["bone", "clip", "exercise"]
+    mask: Literal["head", "shoulders", "right_arm", "full_body"]
     prompt: bool = False
     aliases: list[str] = []
     prep: float = 0.0
@@ -40,6 +40,8 @@ class Motion(BaseModel):
     default_target: Literal["user"] | None = None
     contact: Literal["right_index"] | None = None
     cooldown: float | None = None
+    clearance_radius: float = 0.0
+    clearance_height: float = 0.0
 
     @model_validator(mode="after")
     def _phases(self) -> "Motion":
@@ -50,6 +52,9 @@ class Motion(BaseModel):
                 raise ValueError(f"{self.name}: needs 0 <= clip_start < stroke_at <= stroke_end < clip_end <= 1")
             self.prep = round((self.stroke_at - self.clip_start) * self.length, 3)
             self.retract = round((self.clip_end - self.stroke_end) * self.length, 3)
+        elif self.source == "exercise":
+            if self.length <= 0 or self.clearance_radius <= 0 or self.clearance_height <= 0:
+                raise ValueError(f"{self.name}: exercise needs duration and clearance dimensions")
         elif self.prep <= 0 or self.retract <= 0:
             raise ValueError(f"{self.name}: a bone motion needs prep and retract")
         if self.default_target and self.target == "none":

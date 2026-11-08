@@ -10,7 +10,7 @@ Yaw is in degrees around Y, 0 = facing +Z.
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter, model_validator
 
 PROTOCOL_VERSION = 1
 
@@ -54,6 +54,7 @@ class Hello(BaseModel):
     client: str
     version: int = PROTOCOL_VERSION
     avatar_height: float = Field(description="her standing height, metres")
+    capabilities: list[str] = []
 
 
 class HeadPose(BaseModel):
@@ -102,7 +103,7 @@ class Target(BaseModel):
 INTENT_LAYERS = ("locomotion", "gaze", "gesture")
 LAYER_OF_ACTION = {
     "walk_to": "locomotion", "sit_on": "locomotion", "lean_on": "locomotion", "stand": "locomotion",
-    "turn_to": "locomotion", "idle": "locomotion",
+    "turn_to": "locomotion", "idle": "locomotion", "exercise": "locomotion",
     "look_at": "gaze",
     "gesture": "gesture",
 }
@@ -115,7 +116,7 @@ class Intent(BaseModel):
     type: Literal["intent"] = "intent"
     id: str
     layer: Literal["locomotion", "gaze", "gesture"]
-    action: Literal["walk_to", "sit_on", "lean_on", "stand", "turn_to", "idle", "look_at", "gesture"]
+    action: Literal["walk_to", "sit_on", "lean_on", "stand", "turn_to", "idle", "look_at", "gesture", "exercise"]
     target: Target | None = None
     name: str = Field(default="", description="gesture name, from protocol/motions.yaml: shrug, nod, point…")
     speed: Literal["slow", "normal", "brisk"] = "normal"
@@ -132,6 +133,27 @@ class Emotion(BaseModel):
     type: Literal["emotion"] = "emotion"
     name: str
     intensity: float = 1.0
+
+
+class ActionSequence(BaseModel):
+    """An ordered, interruptible plan. The client starts the next step only after the previous terminal status."""
+
+    type: Literal["action_sequence"] = "action_sequence"
+    id: str
+    cancel: bool = False
+    steps: list[Intent] = []
+
+    @model_validator(mode="after")
+    def valid_steps(self):
+        if self.cancel and self.steps:
+            raise ValueError("cancellation must not contain steps")
+        if not self.cancel and not 1 <= len(self.steps) <= 12:
+            raise ValueError("a sequence needs 1 to 12 steps")
+        if len({s.id for s in self.steps}) != len(self.steps):
+            raise ValueError("sequence step IDs must be unique")
+        if any(s.layer != LAYER_OF_ACTION[s.action] for s in self.steps):
+            raise ValueError("step action/layer mismatch")
+        return self
 
 
 class Mouth(BaseModel):
@@ -159,9 +181,9 @@ class SpeakingState(BaseModel):
 
 
 ClientMessage = Annotated[Hello | HeadPose | Room | BodyState | IntentStatus, Field(discriminator="type")]
-ServerMessage = Annotated[Intent | Emotion | Mouth | SpeakingState, Field(discriminator="type")]
+ServerMessage = Annotated[Intent | Emotion | Mouth | SpeakingState | ActionSequence, Field(discriminator="type")]
 CLIENT_MESSAGES: tuple[type[BaseModel], ...] = (Hello, HeadPose, Room, BodyState, IntentStatus)
-SERVER_MESSAGES: tuple[type[BaseModel], ...] = (Intent, Emotion, Mouth, SpeakingState)
+SERVER_MESSAGES: tuple[type[BaseModel], ...] = (Intent, Emotion, Mouth, SpeakingState, ActionSequence)
 
 _client = TypeAdapter(ClientMessage)
 _server = TypeAdapter(ServerMessage)

@@ -139,3 +139,15 @@ Sources: [Meta simulator setup](https://developers.meta.com/horizon/documentatio
 For repeatable action tests and Play Mode value comparisons without loading AI models, see
 [Simulator motor tuning](simulator-tuning.md). Stop Play Mode before editing C# scripts; a native Meta OpenXR
 crash was observed during script assembly reload while the simulator was active.
+
+### Recurring Android SDK notice on a simulator-only Mac
+
+Meta's Editor device tools probe Android even when the active target is macOS. If Unity is configured to use its
+embedded SDK but Android Build Support is absent, that probe can open “Android SDK not Found” on every launch.
+For an existing external SDK, launch once with `ANDROID_SDK_ROOT` pointing to it and run
+**Silverhand > Use Android SDK from Environment**. The folder must contain `platform-tools/adb`.
+This selects the external SDK in this Mac's Editor preferences; no machine-specific path is saved in the project.
+The environment variable also lets Meta's startup probe find the SDK before the menu command runs.
+
+This removes the device-tool lookup warning. It does not install Quest build dependencies: an APK build still
+requires Android Build Support for the matching Editor plus SDK platforms/build tools, NDK and JDK.

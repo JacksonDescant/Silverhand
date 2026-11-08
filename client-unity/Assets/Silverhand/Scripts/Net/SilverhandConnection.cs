@@ -57,7 +57,7 @@ namespace Silverhand.Net
         {
             if (IsConnected)
                 throw new InvalidOperationException("Disconnect the AI server before running local body tests.");
-            MessageReceived?.Invoke(message);
+            DispatchServer(message);
         }
 #endif
         /// <summary>Her voice started streaming into <see cref="Voice"/>.</summary>
@@ -81,9 +81,12 @@ namespace Silverhand.Net
         readonly List<MonoBehaviour> _voiceParts = new();
         int _micPosition;
         float _micMovedAt;
+        ActionSequencer _sequences;
 
         void Awake()
         {
+            _sequences = GetComponent<ActionSequencer>() ?? gameObject.AddComponent<ActionSequencer>();
+            _sequences.Bind(this, message => MessageReceived?.Invoke(message));
             // Plain lines for routine logs: with a stack trace on every line, the headset's log buffer rolled over in
             // under two minutes and lost the evidence of a failed session (2026-10-17).
             Application.SetStackTraceLogType(LogType.Log, StackTraceLogType.None);
@@ -133,6 +136,7 @@ namespace Silverhand.Net
         /// <summary>Send a client message (protocol/README.md). Poses go lossy; everything else reliable.</summary>
         public void Send(object message, bool reliable = true)
         {
+            _sequences?.Observe(message);
 #if UNITY_EDITOR
             EditorMessageSent?.Invoke(message);
 #endif
@@ -400,12 +404,25 @@ namespace Silverhand.Net
                 Debug.LogWarning($"[Silverhand] unreadable message: {e.Message}");
                 return;
             }
+            DispatchServer(message);
+        }
+
+        void DispatchServer(object message)
+        {
+            if (message is ActionSequence sequence)
+            {
+                _sequences.Submit(sequence);
+                return;
+            }
+            if (message is SpeakingState { State: SpeakingStateState.Interrupted }) _sequences.Cancel();
+            if (message is Intent && _sequences.Running) return;
             if (message != null)
                 MessageReceived?.Invoke(message);
         }
 
         void Cleanup()
         {
+            _sequences?.Cancel("connection closed");
             _herVoice?.Dispose();
             _herVoice = null;
             _mic?.Dispose();

@@ -110,3 +110,11 @@ persona:
 
 metrics:
   dir: data/metrics
+
+# Active history is bounded only after completed turns are safely archived to local memory.
+conversation:
+  max_turns: 6
+  keep_turns: 3
+  max_chars: 5000
+  compact_interval_secs: 180
+  summary_chars: 1800

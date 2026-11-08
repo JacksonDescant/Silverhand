@@ -65,6 +65,7 @@ namespace Silverhand.Protocol
         [JsonProperty("version")] public int Version = 1;
         /// <summary>her standing height, metres</summary>
         [JsonProperty("avatar_height")] public float AvatarHeight;
+        [JsonProperty("capabilities")] public List<string> Capabilities = new List<string>();
     }
 
     /// <summary>The user's head, ~15 Hz. Sent lossy: a dropped pose is replaced by the next one. (Not named Pose: UnityEngine.Pose would clash on the client.)</summary>
@@ -161,6 +162,16 @@ namespace Silverhand.Protocol
         [JsonProperty("state")] public string State;
     }
 
+    /// <summary>An ordered, interruptible plan. The client starts the next step only after the previous terminal status.</summary>
+    [Serializable]
+    public class ActionSequence
+    {
+        [JsonProperty("type")] public string Type = "action_sequence";
+        [JsonProperty("id")] public string Id;
+        [JsonProperty("cancel")] public bool Cancel = false;
+        [JsonProperty("steps")] public List<Intent> Steps = new List<Intent>();
+    }
+
     public static class TargetKind
     {
         public const string User = "user";
@@ -202,6 +213,7 @@ namespace Silverhand.Protocol
         public const string Idle = "idle";
         public const string LookAt = "look_at";
         public const string Gesture = "gesture";
+        public const string Exercise = "exercise";
     }
 
     public static class IntentSpeed
@@ -246,6 +258,7 @@ namespace Silverhand.Protocol
                 case "emotion": return obj.ToObject<Emotion>();
                 case "mouth": return obj.ToObject<Mouth>();
                 case "speaking_state": return obj.ToObject<SpeakingState>();
+                case "action_sequence": return obj.ToObject<ActionSequence>();
                 default: return null;
             }
         }

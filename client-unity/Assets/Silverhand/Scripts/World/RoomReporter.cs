@@ -40,7 +40,8 @@ namespace Silverhand.World
 
         void SendAll()
         {
-            connection.Send(new Hello { Client = $"quest-unity {Application.version}", AvatarHeight = avatarHeight });
+            connection.Send(new Hello { Client = $"quest-unity {Application.version}", AvatarHeight = avatarHeight,
+                Capabilities = new List<string> { "action_sequences_v1", "exercise_motor_v1" } });
             if (_room != null)
                 connection.Send(_room);
         }
@@ -103,7 +104,7 @@ namespace Silverhand.World
         static string Label(MRUKAnchor anchor) => anchor.Label.ToString().Split(',')[0].Trim().ToLowerInvariant();
 
         /// <summary>The anchor's volume (or plane) as a world-axis-aligned box: size.y is its height.</summary>
-        static Bounds WorldBounds(MRUKAnchor anchor)
+        public static Bounds WorldBounds(MRUKAnchor anchor)
         {
             var t = anchor.transform;
             Bounds local;

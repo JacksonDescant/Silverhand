@@ -8,7 +8,7 @@ def test_every_motion_loads_with_its_phases():
     table = motions()
     assert list(table)[:5] == ["shrug", "nod", "shake_head", "wave", "point"]
     for motion in table.values():
-        assert motion.prep > 0 and motion.retract > 0
+        assert (motion.length > 0 and motion.clearance_radius > 0) if motion.source == "exercise" else (motion.prep > 0 and motion.retract > 0)
     point = table["point"]
     assert point.prep == pytest.approx((0.43 - 0.26) * 4.7, abs=1e-3)  # from where the stroke is in the clip
     assert point.mirror and point.contact == "right_index" and point.target == "optional"
@@ -27,7 +27,9 @@ def test_aliases_find_their_motion():
 
 
 def test_the_brain_is_told_the_listed_gestures_and_which_aim():
-    assert prompt_vocabulary() == {"gestures": "shrug, nod, shake_head, wave, or point", "aimed": "wave or point"}
+    vocabulary = prompt_vocabulary()
+    assert vocabulary["aimed"] == "wave or point"
+    assert all(name in vocabulary["gestures"] for name in ["point", "split", "slow_dance", "arms_overhead", "hop"])
 
 
 def test_a_broken_manifest_is_refused(tmp_path):

@@ -78,6 +78,8 @@ namespace Silverhand.Body
         public static bool IsBoneMotion(string name) =>
             name != null && Motions.All.TryGetValue(name, out var motion) && motion.Source == MotionSource.Bone;
 
+        public bool IsPlaying(string name) => _active.Exists(g => g.Kind == name);
+
         /// <summary>Lets every gesture go, easing back to rest over <paramref name="seconds"/>: she's been cut off.</summary>
         public void RetractAll(float seconds)
         {

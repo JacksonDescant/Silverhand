@@ -73,6 +73,8 @@ namespace Silverhand.Body
 
         Animator _anim;
         SeatedPoseFitter _seatFit;
+        ExerciseMotor _exercise;
+        int _gestureGeneration;
         NavMeshAgent _agent;
         BoneGestures _bones;
         int _talkingLayer = -1;
@@ -124,6 +126,7 @@ namespace Silverhand.Body
         {
             _anim = GetComponent<Animator>();
             _seatFit = GetComponent<SeatedPoseFitter>() ?? gameObject.AddComponent<SeatedPoseFitter>();
+            _exercise = GetComponent<ExerciseMotor>() ?? gameObject.AddComponent<ExerciseMotor>();
             _agent = GetComponent<NavMeshAgent>();
             _bones = GetComponent<BoneGestures>();
             _agent.updateRotation = false;
@@ -206,15 +209,22 @@ namespace Silverhand.Body
             switch (message)
             {
                 case Intent { Layer: IntentLayer.Gesture } gesture:
-                    Gesture(gesture);
+                    if (Gesture(gesture)) StartCoroutine(TrackGesture(gesture, _gestureGeneration));
+                    else Status(gesture, IntentStatusStatus.Failed, "gesture is not available");
                     break;
                 case Intent { Layer: IntentLayer.Gaze } gaze:
                     _gaze = gaze;
                     if (gaze.Source == IntentSource.Brain)
                         _brainGazeSince = Time.time;
                     _gazeUntil = gaze.Duration > 0f ? Time.time + gaze.Duration : float.MaxValue;
+                    StartCoroutine(TrackGaze(gaze));
                     break;
                 case Intent intent:
+                    if (_exercise.Running)
+                    {
+                        _exercise.Cancel();
+                        if (!_agent.enabled && NavMesh.SamplePosition(transform.position, out _, 0.2f, NavMesh.AllAreas)) _agent.enabled = true;
+                    }
                     if (_locomotion != null)
                     {
                         Status(_locomotion, IntentStatusStatus.Interrupted);
@@ -235,22 +245,22 @@ namespace Silverhand.Body
 
         // Gestures
 
-        void Gesture(Intent intent)
+        bool Gesture(Intent intent)
         {
             if (intent.Name == null || !Motions.All.TryGetValue(intent.Name, out var motion))
-                return;
+                return false;
             var subtle = intent.Source == IntentSource.Director;
             if (motion.Source == MotionSource.Bone)
             {
                 if (_bones == null || !_bones.Play(intent.Name, subtle, intent.Lead, intent.Duration))
-                    return;
+                    return false;
             }
             else if (!PlayClip(motion, intent.Lead, intent.Duration))
             {
-                return;
+                return false;
             }
             if (intent.Target == null)
-                return;
+                return true;
             // People look where they point or wave, from the start of the gesture until it's done.
             var prep = intent.Lead > 0f ? intent.Lead : motion.Prep;
             var stroke = (motion.StrokeEnd - motion.StrokeAt) * motion.Length;
@@ -258,6 +268,25 @@ namespace Silverhand.Body
             _gestureLookSince = Time.time;
             _gestureLookUntil = Time.time + prep + stroke + intent.Duration + 0.3f;
             _aim = motion.Contact != null ? intent.Target : null;
+            return true;
+        }
+
+        IEnumerator TrackGesture(Intent intent, int generation)
+        {
+            Status(intent, IntentStatusStatus.Started);
+            yield return null;
+            while (generation == _gestureGeneration && ((_clip != null && _clip.Name == intent.Name) || (_bones != null && _bones.IsPlaying(intent.Name))))
+                yield return null;
+            Status(intent, generation == _gestureGeneration ? IntentStatusStatus.Done : IntentStatusStatus.Interrupted);
+        }
+
+        IEnumerator TrackGaze(Intent intent)
+        {
+            if (!TargetPoint(intent.Target, out _)) { Status(intent, IntentStatusStatus.Failed, "look target is not available"); yield break; }
+            Status(intent, IntentStatusStatus.Started);
+            var until = Time.time + (intent.Duration > 0 ? intent.Duration : 2f);
+            while (_gaze == intent && Time.time < until) yield return null;
+            Status(intent, _gaze == intent ? IntentStatusStatus.Done : IntentStatusStatus.Interrupted);
         }
 
         /// <summary>Starts an arm clip at its preparation, sped up (or slowed) so the stroke comes
@@ -312,6 +341,7 @@ namespace Silverhand.Body
         /// yields the floor.</summary>
         void CutOff()
         {
+            _gestureGeneration++;
             _bones?.RetractAll(0.2f);
             if (_clip != null)
             {
@@ -338,6 +368,20 @@ namespace Silverhand.Body
             string failure = null;
             switch (intent.Action)
             {
+                case IntentAction.Exercise:
+                    yield return GetUp();
+                    if (_exercise.Running) { _exercise.Cancel(); while (_exercise.Running) yield return null; }
+                    _busy = true;
+                    var hadAgent = _agent.enabled;
+                    if (hadAgent) _agent.ResetPath();
+                    if (!_exercise.Begin(intent.Name, intent.Duration, room, out failure)) { _busy = false; break; }
+                    _agent.enabled = false;
+                    while (_exercise.Running) yield return null;
+                    failure = _exercise.Failure;
+                    _agent.enabled = hadAgent;
+                    _busy = false;
+                    SetPosture(BodyStatePosture.Standing, null);
+                    break;
                 case IntentAction.WalkTo:
                     if (!Destination(target, out var destination))
                     {
@@ -634,6 +678,13 @@ namespace Silverhand.Body
 
         void FaceUserWhenAround()
         {
+            if (_gaze != null && _gaze.Source == IntentSource.Brain && Time.time <= _gazeUntil && TargetPoint(_gaze.Target, out var at))
+            {
+                var toward = Vector3.ProjectOnPlane(at - transform.position, Vector3.up);
+                if (toward.sqrMagnitude > 0.04f && Vector3.Angle(transform.forward, toward) > GazeReach * 0.8f)
+                    StartCoroutine(Turn(toward));
+                return;
+            }
             var toUser = Vector3.ProjectOnPlane(User.position - transform.position, Vector3.up);
             if (toUser.sqrMagnitude > 0.04f && Vector3.Angle(transform.forward, toUser) > faceUserBeyondDegrees)
                 StartCoroutine(Turn(toUser));
@@ -761,9 +812,10 @@ namespace Silverhand.Body
         void OnAnimatorIK(int layerIndex)
         {
             if (layerIndex == 0) _seatFit.Apply();
+            if (layerIndex == 0 && _exercise.Running) _exercise.Apply();
             if (layerIndex == _gestureLayer)
             {
-                Aim();
+                if (!_exercise.Running) Aim();
                 return;
             }
             // Turned well round, she looks less with her neck. It was 0.3 past 110 degrees, 1 before: switched in a

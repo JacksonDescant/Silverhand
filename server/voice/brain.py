@@ -70,6 +70,7 @@ from server.voice.hearing import Hearing
 from server.voice.session_log import SessionLog, Turn
 from server.memory.session import MemorySession
 from server.memory.learning import forget_request
+from server.protocol.messages import to_wire
 
 ARRIVAL_NOTE = "they just got here"
 
@@ -92,13 +93,15 @@ def last_user_text(context) -> str:
 class BrainProcessor(FrameProcessor):
     def __init__(self, *, omni, hearing: Hearing, stable_prefix: str, keep_gpu_warm: bool = False,
                  body_context: Callable[[], tuple[dict[str, str], dict[str, str]]] | None = None,
-                 lips: Callable[[], object] | None = None, memory: MemorySession | None = None, **kwargs):
+                 lips: Callable[[], object] | None = None, memory: MemorySession | None = None,
+                 conversation_config: dict | None = None, body_control: Callable | None = None, **kwargs):
         super().__init__(**kwargs)
         self._omni, self._hearing = omni, hearing
         self._body_context = body_context  # room, where she is, where they are (server/body/world.py)
+        self._body_control = body_control
         self._lips = lips  # makes a speech.LipSections per reply, when the brain speaks for itself (qwen)
         self._memory = memory
-        self._convo = Conversation(stable_prefix)
+        self._convo = Conversation(stable_prefix, **(conversation_config or {}))
         self._context = ChangedContext()
         self._keep_gpu_warm = keep_gpu_warm
         self._warmth: asyncio.Event | None = None
@@ -215,6 +218,12 @@ class BrainProcessor(FrameProcessor):
         if not text and not extra_fields:
             return
         self._commit_pending()
+        if self._memory and self._convo.needs_compaction():
+            if await self._memory.flush():
+                removed = self._convo.compact(archive_confirmed=True)
+                if removed:
+                    self._context.reset()  # Resend room/time/facts: their original blocks may have been evicted.
+                    logger.info("compacted {} archived turns; retained {} recent turns", removed, len(self._convo.history) // 2)
         if self._carry and self._turn_audio is not None:  # a turn she never answered: she hears both halves
             audio = self._turn_audio if audio is None else np.concatenate([self._turn_audio, audio])
         self._turn_audio = audio
@@ -227,15 +236,19 @@ class BrainProcessor(FrameProcessor):
             self._context.reset()
             self._carry = None
         body_fields, body_keys = self._body_context() if self._body_context else ({}, {})
-        fields = self._context({"time": describe_time(now), "memories": memories, **body_fields},
+        fields = self._context({"time": describe_time(now), "memories": memories,
+                                "earlier_dialogue": self._convo.reminder(), **body_fields},
                                keys={"time": part_of_day(now), **body_keys})
         fields.update(extra_fields or {})
         if self._carry:
             carried_text, carried_fields = self._carry
             text, fields, self._carry = f"{carried_text} {text}".strip(), {**carried_fields, **fields}, None
+        control = self._body_control(text) if self._body_control else None
+        if control and control.plan:
+            await self.push_frame(OutputTransportMessageUrgentFrame(message=to_wire(control.plan)))
         self._pending_user = (text, fields)
         messages = self._convo.prepare(text, fields)
-        factual = self._memory is not None and self._memory.prefer_factual_sampling
+        factual = control is not None or (self._memory is not None and self._memory.prefer_factual_sampling)
         if audio is not None and not factual:  # factual turns retain exact recognized words alongside the audio
             messages[-1] = {**messages[-1], "content": messages[-1]["content"].removesuffix(text).rstrip()}
         self._pending, self._reply = True, []
@@ -247,9 +260,9 @@ class BrainProcessor(FrameProcessor):
 
         voiced = isinstance(self._omni, omni.QwenOmni)
         sampling = {}
-        if voiced and factual:
+        if voiced and factual and self._memory:
             sampling["temperature"] = self._memory.factual_temperature
-        confirmation = None
+        confirmation = control.text if control else None
         if self._memory and forget_request(text) is not None:
             confirmation = ("Okay, I've cleared those saved memories." if self._memory.deletion_completed else
                             "I couldn't delete that memory. Please try again.")
@@ -287,7 +300,8 @@ class BrainProcessor(FrameProcessor):
             if lips:
                 for message in await lips.finish(said):
                     await self.push_frame(OutputTransportMessageUrgentFrame(message=message))
-            turn.brain = {"brain": self._omni.name, **self._omni.stats}
+            turn.brain = {"brain": self._omni.name, **self._omni.stats,
+                          "history_turns": len(self._convo.history) // 2, "history_compactions": self._convo.compactions}
             self.stats_log.append({"llm_ttft_ms": self._omni.stats.get("prefill_ms", 0), **turn.brain})
         except BaseException:
             self._interrupted = True

@@ -46,6 +46,7 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
 from server.body.world import WorldState
+from server.body.requests import control_request
 from server.brain.prompt import load_stable_prefix
 from server.config import load_config, local_model_path, repo_path, senses_model_dir
 from server.voice import minicpm, mlx_thread, mouth, omni
@@ -173,7 +174,8 @@ def build_stages(*, memory_user: str | None = None) -> VoiceStages:
                            stable_prefix=load_stable_prefix(repo_path(cfg["persona"]["character_file"])),
                            keep_gpu_warm=cfg["voice"]["keep_gpu_warm"], body_context=world.context,
                            lips=(lambda: LipSections(load_lips(), lips["fps"], lips["lead"])) if load_lips() else None,
-                           memory=memory)
+                           memory=memory, conversation_config=cfg.get("conversation", {}),
+                           body_control=lambda text: control_request(text, world))
     body = BodyBridge(world=world, cfg=cfg["body"], log_path=brain.session.path.with_suffix(".body.jsonl"))
     speech = speech_stage(lambda: brain.replying_to) if which == "minicpm" else \
         SpokenCues(chars_per_second=omni.CHARS_PER_FRAME / 0.08)  # a talker frame is 80 ms

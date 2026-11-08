@@ -170,7 +170,10 @@ class BodyBridge(FrameProcessor):
             self._outbox.clear()
             return
         while self._outbox:
-            wire = to_wire(self._outbox.pop(0))
+            message = self._outbox.pop(0)
+            if self.world.active_sequence and isinstance(message, Intent) and message.source == "director":
+                continue
+            wire = to_wire(message)
             self.sent.append(wire)
             await self.push_frame(OutputTransportMessageUrgentFrame(message=wire))
 

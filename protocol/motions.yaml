@@ -111,3 +111,103 @@ gasp:
   aliases: [gasps, gasping]
   prep: 0.12
   retract: 0.48
+
+# Procedural full-body/arm routines. Dimensions describe a conservative scanned-floor clearance envelope.
+squat:
+  source: exercise
+  mask: full_body
+  prompt: true
+  aliases: [squats]
+  length: 3.5
+  clearance_radius: 0.45
+  clearance_height: 1.8
+
+split:
+  source: exercise
+  mask: full_body
+  prompt: true
+  aliases: [splits, side_split]
+  length: 6.0
+  clearance_radius: 1.05
+  clearance_height: 1.8
+
+slow_dance:
+  source: exercise
+  mask: full_body
+  prompt: true
+  aliases: [dance, dancing]
+  length: 8.0
+  clearance_radius: 0.65
+  clearance_height: 1.9
+
+hop:
+  source: exercise
+  mask: full_body
+  prompt: true
+  aliases: [hops, small_hop]
+  length: 2.0
+  clearance_radius: 0.45
+  clearance_height: 2.1
+
+raise_left_arm:
+  source: exercise
+  mask: full_body
+  prompt: true
+  aliases: [left_arm_up]
+  length: 3.5
+  clearance_radius: 0.45
+  clearance_height: 2.25
+
+raise_right_arm:
+  source: exercise
+  mask: full_body
+  prompt: true
+  aliases: [right_arm_up]
+  length: 3.5
+  clearance_radius: 0.45
+  clearance_height: 2.25
+
+arms_overhead:
+  source: exercise
+  mask: full_body
+  prompt: true
+  aliases: [raise_arms, arms_up]
+  length: 4.0
+  clearance_radius: 0.45
+  clearance_height: 2.25
+
+stretch_overhead:
+  source: exercise
+  mask: full_body
+  prompt: true
+  aliases: [stretch, overhead_stretch]
+  length: 5.0
+  clearance_radius: 0.5
+  clearance_height: 2.3
+
+arms_out:
+  source: exercise
+  mask: full_body
+  prompt: true
+  aliases: [arms_to_sides]
+  length: 3.5
+  clearance_radius: 0.95
+  clearance_height: 1.9
+
+arms_forward:
+  source: exercise
+  mask: full_body
+  prompt: true
+  aliases: [arms_in_front]
+  length: 3.5
+  clearance_radius: 0.8
+  clearance_height: 1.9
+
+lower_arms:
+  source: exercise
+  mask: full_body
+  prompt: true
+  aliases: [arms_down, neutral_arms]
+  length: 1.5
+  clearance_radius: 0.4
+  clearance_height: 1.8

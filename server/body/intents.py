@@ -88,6 +88,8 @@ def _gesture(value: str, world: WorldState) -> tuple[Intent | None, str]:
     motion: Motion | None = find_motion(name)
     if motion is None:
         return None, f"unknown gesture {name!r}"
+    if motion.source == "exercise":
+        return Intent(id=next_id("b"), layer="locomotion", action="exercise", name=motion.name, source="brain"), ""
     target = None
     if motion.target == "optional":  # a nod at someone is just a nod: other gestures ignore a target
         if aim:

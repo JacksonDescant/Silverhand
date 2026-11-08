@@ -87,7 +87,7 @@ class MemoryStore:
         now = time.time()
         with self._connect() as db:
             result = db.execute("INSERT OR IGNORE INTO memory_episodes(user_id,session_id,turn_id,created,heard,said,interrupted) VALUES(?,?,?,?,?,?,?)",
-                                (self.user_id, session_id, turn_id, now, heard[:12000], said[:12000], interrupted))
+                                (self.user_id, session_id, turn_id, now, heard, said, interrupted))
             if not result.rowcount:
                 return
             for fact in facts_from(heard):

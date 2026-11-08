@@ -7,7 +7,7 @@ read it. Geometry is on the floor plane (x, z), in the client's coordinates (pro
 import math
 from dataclasses import dataclass, field
 
-from server.protocol.messages import Anchor, BodyState, HeadPose, Hello, Room, Vec3
+from server.protocol.messages import Anchor, BodyState, HeadPose, Hello, Room, Vec3, IntentStatus
 
 # Labels that are structure rather than things she'd walk to, sit on or look at. Left out of her context.
 STRUCTURAL = {"floor", "ceiling", "wall_face", "invisible_wall_face", "inner_wall_face", "global_mesh"}
@@ -47,6 +47,8 @@ class WorldState:
     head: HeadPose | None = None
     body: BodyState | None = None
     standing_head_y: float = 0.0  # the highest their head has been: their standing eye height
+    active_sequence: str | None = None
+    last_action: str = ""
 
     @property
     def connected(self) -> bool:
@@ -63,6 +65,10 @@ class WorldState:
             self.standing_head_y = max(self.standing_head_y, message.head_position.y)
         elif isinstance(message, BodyState):
             self.body = message
+        elif isinstance(message, IntentStatus) and message.status in {"done", "arrived", "failed", "interrupted"}:
+            self.last_action = f"{message.id}: {message.status}" + (f" ({message.reason})" if message.reason else "")
+            if message.id == self.active_sequence:
+                self.active_sequence = None
 
     # The user
 
@@ -171,6 +177,10 @@ class WorldState:
         fields, keys = {}, {}
         if room := self.describe_room():
             fields["room"], keys["room"] = room, ",".join(sorted(a for a in self.anchors))
+        if self.last_action:
+            fields["last_action"] = self.last_action
+        if self.active_sequence:
+            fields["action_plan"] = "An ordered movement plan is still executing. Do not claim it has completed."
         you, you_key = self.describe_you()
         if you:
             fields["you"], keys["you"] = you, you_key

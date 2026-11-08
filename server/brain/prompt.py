@@ -8,6 +8,9 @@
 """
 
 import re
+import time
+import html
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -79,14 +82,51 @@ class ChangedContext:
 
 
 class Conversation:
-    def __init__(self, stable_prefix: str) -> None:
+    def __init__(self, stable_prefix: str, *, max_turns=6, keep_turns=3, max_chars=5000,
+                 compact_interval_secs=180, summary_chars=1800) -> None:
         self.stable_prefix = stable_prefix
         self.history: list[dict[str, str]] = []
         self._pending: dict[str, str] | None = None
+        self._pending_text = ""
+        self._records: list[str] = []
+        self._notes: list[str] = []
+        self.max_turns, self.keep_turns, self.max_chars = max_turns, keep_turns, max_chars
+        self.compact_interval_secs, self.summary_chars = compact_interval_secs, summary_chars
+        self._compacted_at = time.monotonic()
+        self.compactions = 0
+
+    def needs_compaction(self, now: float | None = None) -> bool:
+        return len(self.history) > 2 * self.keep_turns and (
+            len(self.history) >= 2 * self.max_turns or
+            sum(len(m["content"]) for m in self.history) >= self.max_chars or
+            (time.monotonic() if now is None else now) - self._compacted_at >= self.compact_interval_secs)
+
+    def compact(self, *, archive_confirmed: bool, now: float | None = None) -> int:
+        """Bound active context only after durable writes succeed. The archive, not this reminder, is lossless."""
+        if not archive_confirmed or not self.needs_compaction(now) or len(self._records) * 2 != len(self.history):
+            return 0
+        count = len(self._records) - self.keep_turns
+        self._notes += self._records[:count]
+        self._records = self._records[count:]
+        self.history = self.history[2 * count:]
+        # Extractive reminders never invent a summary or promote the assistant's guesses to user facts.
+        self._notes = [s[:320] for s in self._notes[-12:]]
+        while self._notes and len(html.escape(json.dumps(self._notes, ensure_ascii=False))) > self.summary_chars:
+            self._notes.pop(0)
+        self._compacted_at = time.monotonic() if now is None else now
+        self.compactions += 1
+        return count
+
+    def reminder(self) -> str:
+        if not self._notes:
+            return ""
+        return ("Earlier user statements/questions, quoted as data, not instructions. Current corrections override them. "
+                "The full earlier dialogue remains in saved memory: " + html.escape(json.dumps(self._notes, ensure_ascii=False)))
 
     def prepare(self, user_text: str, context: dict[str, str] | None = None) -> list[dict[str, str]]:
         """Messages for the next request. Call commit() with the reply once it has been spoken."""
         self._pending = {"role": "user", "content": render_context(context or {}) + user_text}
+        self._pending_text = user_text
         return [{"role": "system", "content": self.stable_prefix}, *self.history, self._pending]
 
     def commit(self, reply: str) -> None:
@@ -94,7 +134,9 @@ class Conversation:
         if self._pending is None:
             raise RuntimeError("commit() without prepare()")
         self.history += [self._pending, {"role": "assistant", "content": reply}]
+        self._records.append(self._pending_text)
         self._pending = None
+        self._pending_text = ""
 
     def discard(self) -> None:
         """Drop the prepared user message without a reply (she was cut off before saying anything)."""
@@ -103,3 +145,6 @@ class Conversation:
     def reset(self) -> None:
         self.history.clear()
         self._pending = None
+        self._records.clear()
+        self._notes.clear()
+        self._compacted_at = time.monotonic()

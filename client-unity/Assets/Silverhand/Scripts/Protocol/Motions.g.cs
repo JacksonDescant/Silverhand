@@ -25,6 +25,8 @@ namespace Silverhand.Protocol
         public string Target;
         public string DefaultTarget;
         public string Contact;
+        public float ClearanceRadius;
+        public float ClearanceHeight;
     }
 
     public static class Motions
@@ -41,6 +43,17 @@ namespace Silverhand.Protocol
             ["chuckle"] = new MotionSpec { Name = "chuckle", Source = "bone", Mask = "shoulders", Prep = 0.08f, Retract = 0.72f, Target = "none" },
             ["sigh"] = new MotionSpec { Name = "sigh", Source = "bone", Mask = "shoulders", Prep = 0.8f, Retract = 1.1f, Target = "none" },
             ["gasp"] = new MotionSpec { Name = "gasp", Source = "bone", Mask = "shoulders", Prep = 0.12f, Retract = 0.48f, Target = "none" },
+            ["squat"] = new MotionSpec { Name = "squat", Source = "exercise", Mask = "full_body", Length = 3.5f, Target = "none", ClearanceRadius = 0.45f, ClearanceHeight = 1.8f },
+            ["split"] = new MotionSpec { Name = "split", Source = "exercise", Mask = "full_body", Length = 6.0f, Target = "none", ClearanceRadius = 1.05f, ClearanceHeight = 1.8f },
+            ["slow_dance"] = new MotionSpec { Name = "slow_dance", Source = "exercise", Mask = "full_body", Length = 8.0f, Target = "none", ClearanceRadius = 0.65f, ClearanceHeight = 1.9f },
+            ["hop"] = new MotionSpec { Name = "hop", Source = "exercise", Mask = "full_body", Length = 2.0f, Target = "none", ClearanceRadius = 0.45f, ClearanceHeight = 2.1f },
+            ["raise_left_arm"] = new MotionSpec { Name = "raise_left_arm", Source = "exercise", Mask = "full_body", Length = 3.5f, Target = "none", ClearanceRadius = 0.45f, ClearanceHeight = 2.25f },
+            ["raise_right_arm"] = new MotionSpec { Name = "raise_right_arm", Source = "exercise", Mask = "full_body", Length = 3.5f, Target = "none", ClearanceRadius = 0.45f, ClearanceHeight = 2.25f },
+            ["arms_overhead"] = new MotionSpec { Name = "arms_overhead", Source = "exercise", Mask = "full_body", Length = 4.0f, Target = "none", ClearanceRadius = 0.45f, ClearanceHeight = 2.25f },
+            ["stretch_overhead"] = new MotionSpec { Name = "stretch_overhead", Source = "exercise", Mask = "full_body", Length = 5.0f, Target = "none", ClearanceRadius = 0.5f, ClearanceHeight = 2.3f },
+            ["arms_out"] = new MotionSpec { Name = "arms_out", Source = "exercise", Mask = "full_body", Length = 3.5f, Target = "none", ClearanceRadius = 0.95f, ClearanceHeight = 1.9f },
+            ["arms_forward"] = new MotionSpec { Name = "arms_forward", Source = "exercise", Mask = "full_body", Length = 3.5f, Target = "none", ClearanceRadius = 0.8f, ClearanceHeight = 1.9f },
+            ["lower_arms"] = new MotionSpec { Name = "lower_arms", Source = "exercise", Mask = "full_body", Length = 1.5f, Target = "none", ClearanceRadius = 0.4f, ClearanceHeight = 1.8f },
         };
     }
 
@@ -48,6 +61,7 @@ namespace Silverhand.Protocol
     {
         public const string Bone = "bone";
         public const string Clip = "clip";
+        public const string Exercise = "exercise";
     }
 
     public static class MotionMask
@@ -55,6 +69,7 @@ namespace Silverhand.Protocol
         public const string Head = "head";
         public const string Shoulders = "shoulders";
         public const string RightArm = "right_arm";
+        public const string FullBody = "full_body";
     }
 
     public static class MotionTarget
